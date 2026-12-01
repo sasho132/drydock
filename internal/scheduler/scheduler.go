@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/robfig/cron/v3"
-	"github.com/sasho/drydock/internal/config"
-	"github.com/sasho/drydock/internal/engine"
-	"github.com/sasho/drydock/internal/policy"
+	"github.com/sasho132/drydock/internal/config"
+	"github.com/sasho132/drydock/internal/engine"
+	"github.com/sasho132/drydock/internal/policy"
 )
 
 var parser = cron.NewParser(

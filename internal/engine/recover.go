@@ -5,10 +5,10 @@ import (
 	"sort"
 	"time"
 
-	"github.com/sasho/drydock/internal/docker"
-	"github.com/sasho/drydock/internal/model"
-	"github.com/sasho/drydock/internal/policy"
-	"github.com/sasho/drydock/internal/state"
+	"github.com/sasho132/drydock/internal/docker"
+	"github.com/sasho132/drydock/internal/model"
+	"github.com/sasho132/drydock/internal/policy"
+	"github.com/sasho132/drydock/internal/state"
 )
 
 // Recover resolves updates that a crash or a kill cut short. Such an update

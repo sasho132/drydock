@@ -19,8 +19,8 @@ import (
 	"github.com/moby/moby/api/types/image"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
-	"github.com/sasho/drydock/internal/model"
-	"github.com/sasho/drydock/internal/version"
+	"github.com/sasho132/drydock/internal/model"
+	"github.com/sasho132/drydock/internal/version"
 )
 
 // ErrNotFound is returned when a container or image does not exist.

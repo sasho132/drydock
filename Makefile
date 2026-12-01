@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 
 BINARY  := drydock
-MODULE  := github.com/sasho/drydock
+MODULE  := github.com/sasho132/drydock
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -17,7 +17,7 @@ LDFLAGS := -s -w \
   -X $(MODULE)/internal/version.Commit=$(COMMIT) \
   -X $(MODULE)/internal/version.Date=$(DATE)
 
-.PHONY: all build install dev test test-race vet fmt fmt-check check docker smoke clean help
+.PHONY: all build install dev test test-race vet fmt fmt-check check docker smoke hooks clean help
 
 all: check build
 
@@ -61,6 +61,9 @@ docker: ## Build the container image (DOCKER_PLATFORM=linux/amd64 DOCKER_NETWORK
 
 smoke: build ## End-to-end update/rollback test against the local Docker daemon
 	./scripts/smoke.sh
+
+hooks: ## Run the checks before every git push (once per clone)
+	git config core.hooksPath .githooks
 
 clean: ## Remove build artefacts
 	rm -f $(BINARY) coverage.out

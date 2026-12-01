@@ -205,15 +205,16 @@ docker run --rm -v drydock-data:/data -v "$PWD":/backup busybox \
 
 ### Using a prebuilt image
 
-`.github/workflows/publish.yml` publishes multi-arch images
-(`linux/amd64`, `linux/arm64`) to GHCR for every `v*` tag:
+No image is published automatically. Build one for every platform you need and
+push it to a registry of your own:
 
 ```bash
-git tag v0.2.0 && git push --tags
+docker buildx build --platform linux/amd64,linux/arm64 \
+  -t ghcr.io/sasho132/drydock:latest --push .
 ```
 
-Make the GitHub package public, or run `docker login ghcr.io` on the server,
-then switch the image in `.env` instead of building on the server:
+Make the package public, or run `docker login ghcr.io` on the server, then
+switch the image in `.env` instead of building on the server:
 
 ```bash
 # .env
@@ -223,13 +224,6 @@ docker compose pull
 docker compose up -d
 ```
 
-Or build and push from your machine with `docker buildx`:
-
-```bash
-docker buildx build --platform linux/amd64,linux/arm64 \
-  -t ghcr.io/sasho132/drydock:latest --push .
-```
-
 ### Troubleshooting
 
 | Symptom | Cause |
@@ -237,7 +231,7 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 | `permission denied ... docker.sock` | `DOCKER_GID` does not match the socket's group |
 | Dashboard says “read-only” | `DRYDOCK_UI_PASSWORD` is empty |
 | `address already in use` | Change `DRYDOCK_PORT` in `.env` |
-| `manifest unknown` on `docker compose pull` | You are pulling without a published image. Use `up -d --build`, or publish a `v*` tag, set `DRYDOCK_IMAGE`, and log in to GHCR / make the package public |
+| `manifest unknown` on `docker compose pull` | You are pulling without a published image. Use `up -d --build`, or push an image (see [Using a prebuilt image](#using-a-prebuilt-image)) and set `DRYDOCK_IMAGE` |
 | The `drydock` row shows `rejected credentials` | An older build tried to update itself. Update Drydock; the Compose service now carries `drydock.enable: "false"` and self-detection is automatic |
 | `denied access ... may be private` for your own image | Drydock has no registry credentials. See [Private registries](#private-registries) |
 | Dashboard unreachable from another machine | It is bound to `127.0.0.1`. Set `DRYDOCK_BIND=0.0.0.0` and open the firewall, or use an SSH tunnel |
@@ -288,8 +282,9 @@ For each container whose image digest changed:
 - **The original tag is preserved** in the reserved label
   `io.drydock.image-ref` when a container is rebuilt from an image ID, so
   future updates keep following the tag.
-- **Dependency order is respected.** Dependencies are updated first, and
-  containers are stopped in reverse order.
+- **Dependency order is respected.** Dependencies are updated before the
+  containers that need them. Dependents keep running meanwhile and are not
+  restarted because of it.
 - **Interruptions are safe.** Stopping Drydock, hitting `--timeout`, or
   disconnecting from the API mid-update restores the previous container. If
   Drydock itself is killed, the next `drydock run` finds the parked container
@@ -623,7 +618,9 @@ when the daemon is unreachable.
 
 `drydock_updates_total{result="updated|failed|rolled_back|up_to_date|pending"}`,
 `drydock_scans_total{result=...}`, `drydock_rollbacks_total`,
-`drydock_runs_total`, `drydock_last_run_duration_seconds`,
+`drydock_notifications_total{result="sent|failed"}`, `drydock_runs_total`,
+`drydock_last_run_timestamp_seconds` (absent until the first run),
+`drydock_last_run_duration_seconds`,
 `drydock_containers_managed`, `drydock_pending_updates`,
 `drydock_build_info`.
 
@@ -749,6 +746,8 @@ can be repeated.
 - `--log-level debug` (or `DRYDOCK_LOG_LEVEL=debug`) shows registry and
   decision details.
 - If port 8080 is taken, use `--api-addr 127.0.0.1:18080`.
+- `make hooks` once per clone: installs a pre-push hook that runs the format
+  check, vet, and all tests with the race detector (needs a C compiler).
 - `make check` before committing; `make test-race` for concurrency changes.
 
 ### Test targets

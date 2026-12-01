@@ -29,8 +29,8 @@ import (
 	"time"
 
 	"github.com/distribution/reference"
-	"github.com/sasho/drydock/internal/config"
-	"github.com/sasho/drydock/internal/version"
+	"github.com/sasho132/drydock/internal/config"
+	"github.com/sasho132/drydock/internal/version"
 )
 
 // mediaTypes are the manifest formats drydock understands, newest first.

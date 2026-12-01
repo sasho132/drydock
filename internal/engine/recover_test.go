@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sasho/drydock/internal/docker"
-	"github.com/sasho/drydock/internal/registry"
-	"github.com/sasho/drydock/internal/state"
+	"github.com/sasho132/drydock/internal/docker"
+	"github.com/sasho132/drydock/internal/registry"
+	"github.com/sasho132/drydock/internal/state"
 )
 
 const stamp = "_drydock_backup_1796154179000000000"

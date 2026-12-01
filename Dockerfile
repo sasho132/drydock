@@ -21,9 +21,9 @@ RUN mkdir -p /out/state
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath \
       -ldflags "-s -w \
-        -X github.com/sasho/drydock/internal/version.Version=${VERSION} \
-        -X github.com/sasho/drydock/internal/version.Commit=${COMMIT} \
-        -X github.com/sasho/drydock/internal/version.Date=${DATE}" \
+        -X github.com/sasho132/drydock/internal/version.Version=${VERSION} \
+        -X github.com/sasho132/drydock/internal/version.Commit=${COMMIT} \
+        -X github.com/sasho132/drydock/internal/version.Date=${DATE}" \
       -o /out/drydock .
 
 # distroless/static ships CA certificates (needed for HTTPS registries) and a

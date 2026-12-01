@@ -18,17 +18,17 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/sasho/drydock/internal/api"
-	"github.com/sasho/drydock/internal/config"
-	"github.com/sasho/drydock/internal/docker"
-	"github.com/sasho/drydock/internal/engine"
-	"github.com/sasho/drydock/internal/logx"
-	"github.com/sasho/drydock/internal/metrics"
-	"github.com/sasho/drydock/internal/notify"
-	"github.com/sasho/drydock/internal/registry"
-	"github.com/sasho/drydock/internal/scheduler"
-	"github.com/sasho/drydock/internal/state"
-	"github.com/sasho/drydock/internal/version"
+	"github.com/sasho132/drydock/internal/api"
+	"github.com/sasho132/drydock/internal/config"
+	"github.com/sasho132/drydock/internal/docker"
+	"github.com/sasho132/drydock/internal/engine"
+	"github.com/sasho132/drydock/internal/logx"
+	"github.com/sasho132/drydock/internal/metrics"
+	"github.com/sasho132/drydock/internal/notify"
+	"github.com/sasho132/drydock/internal/registry"
+	"github.com/sasho132/drydock/internal/scheduler"
+	"github.com/sasho132/drydock/internal/state"
+	"github.com/sasho132/drydock/internal/version"
 )
 
 const usage = `drydock - keep Docker containers up to date, safely
@@ -750,6 +750,7 @@ func setup(ctx context.Context, cfg *config.Config, log *slog.Logger) (*deps, er
 	m := metrics.New()
 	m.SetBuildInfo(version.Version, version.Commit)
 	dispatcher := notify.New(cfg.Notifications, log)
+	dispatcher.OnResult = m.IncNotification
 	eng := engine.New(cfg, rt, reg, store, dispatcher, m, log)
 
 	return &deps{cfg: cfg, docker: rt, store: store, engine: eng, metrics: m}, nil

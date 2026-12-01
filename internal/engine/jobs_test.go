@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sasho/drydock/internal/model"
-	"github.com/sasho/drydock/internal/registry"
-	"github.com/sasho/drydock/internal/state"
+	"github.com/sasho132/drydock/internal/model"
+	"github.com/sasho132/drydock/internal/registry"
+	"github.com/sasho132/drydock/internal/state"
 )
 
 func TestCheckJobSucceeds(t *testing.T) {
