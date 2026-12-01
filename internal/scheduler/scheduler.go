@@ -150,7 +150,7 @@ func (s *Scheduler) Run(ctx context.Context) error {
 
 		if len(due) > 0 {
 			s.log.Info("starting scheduled run", "containers", due)
-			report, err := s.engine.Run(ctx, engine.Options{Only: due, Force: s.Force})
+			report, err := s.engine.Run(ctx, engine.Options{Only: due, Force: s.Force, Scheduled: true})
 			if err != nil {
 				s.log.Error("scheduled run failed", "error", err)
 			} else {

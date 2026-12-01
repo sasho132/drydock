@@ -587,6 +587,7 @@ type containerRow struct {
 	MonitorOnly bool
 	Approve     bool
 	Pending     bool
+	Held        bool
 	Pinned      bool
 	CanUpdate   bool
 	BlockedWhy  string
@@ -727,8 +728,10 @@ func (s *Server) rows(containers []engine.ContainerView, history []state.Entry, 
 		}
 	}
 	awaiting := make(map[string]bool, len(pending))
+	held := map[string]bool{}
 	for _, p := range pending {
 		awaiting[p.Container] = true
+		held[p.Container] = p.Reason == state.PendingReasonHeld
 	}
 	out := make([]containerRow, 0, len(containers))
 	for _, c := range containers {
@@ -745,6 +748,7 @@ func (s *Server) rows(containers []engine.ContainerView, history []state.Entry, 
 			MonitorOnly: c.MonitorOnly,
 			Approve:     c.Approve,
 			Pending:     awaiting[c.Name],
+			Held:        held[c.Name],
 			Pinned:      c.Pinned,
 			CanUpdate:   canUpdate,
 			BlockedWhy:  blockedWhy,

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -137,11 +138,9 @@ func (s *Server) routes() {
 			DryRun     bool     `json:"dry_run"`
 			Force      bool     `json:"force"`
 		}
-		if r.ContentLength > 0 {
-			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
-				writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
-				return
-			}
+		if err := decodeOptional(w, r, &body); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+			return
 		}
 		kind := engine.JobKind(body.Kind)
 		if kind == "" {
@@ -194,11 +193,9 @@ func (s *Server) routes() {
 			DryRun     bool     `json:"dry_run"`
 			Force      bool     `json:"force"`
 		}
-		if r.ContentLength > 0 {
-			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
-				writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
-				return
-			}
+		if err := decodeOptional(w, r, &body); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+			return
 		}
 		only := body.Containers
 		if len(only) == 0 {
@@ -311,6 +308,17 @@ func (s *Server) ServeListener(ctx context.Context, ln net.Listener) error {
 	case err := <-errCh:
 		return err
 	}
+}
+
+// decodeOptional decodes a JSON body into v, accepting an empty one. It does
+// not rely on Content-Length, which chunked requests do not carry: ignoring
+// such a body would turn a dry run into a real one.
+func decodeOptional(w http.ResponseWriter, r *http.Request, v any) error {
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(v)
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
 }
 
 func queryOnly(r *http.Request) []string {

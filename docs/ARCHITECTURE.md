@@ -172,7 +172,10 @@ without any network call.
   carrying the snapshot of the container *before* the change;
 - `images`: per-container image-ID history used for pruning while keeping
   rollback versions;
-- `pending`: detected updates awaiting approval.
+- `pending`: detected updates awaiting approval;
+- `held`: up to ten images per container that were rolled back, by digest and
+  image ID. A hold ends when the image runs successfully after all. Interrupted
+  updates and tags that moved mid-update do not create one.
 
 Writes go to a temporary file in the same directory, are `fsync`ed, and are
 then atomically renamed over the old file. A crash therefore leaves either the

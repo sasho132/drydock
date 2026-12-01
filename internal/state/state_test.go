@@ -104,6 +104,8 @@ func TestPendingActionable(t *testing.T) {
 		"":                       true,
 		PendingReasonCheck:       true,
 		PendingReasonApproval:    true,
+		PendingReasonHeld:        true,
+		PendingReasonDependency:  true,
 		PendingReasonDryRun:      false,
 		PendingReasonMonitorOnly: false,
 	}

@@ -540,3 +540,18 @@ func TestOpenRedirectRejected(t *testing.T) {
 		t.Fatalf("open redirect not blocked: %q", loc)
 	}
 }
+
+func TestHeldUpdateOffersRetry(t *testing.T) {
+	s, svc := testServer(t, "secret")
+	svc.pending[0].Reason = state.PendingReasonHeld
+	for _, page := range []string{"/", "/containers", "/containers/view?name=web"} {
+		req := httptest.NewRequest(http.MethodGet, page, nil)
+		req.AddCookie(sessionFor(s, "t"))
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		body := rec.Body.String()
+		if !strings.Contains(body, "Retry update") || !strings.Contains(body, `name="approve"`) {
+			t.Errorf("%s does not offer to retry a held update", page)
+		}
+	}
+}

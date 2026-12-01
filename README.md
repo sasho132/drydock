@@ -273,6 +273,16 @@ For each container whose image digest changed:
 
 - **Nothing is deleted before the replacement is proven healthy.** The old
   container stays stopped-but-present until verification succeeds.
+- **A bad image is not retried.** After an automatic or manual rollback, that
+  image is put on hold for the container and reported as pending until a
+  different one is published. To try it again use **Retry update** in the
+  dashboard, `drydock update --only NAME --force`, or `"force": true` in the
+  API. A daemon started with `run --force` does not override holds. A failure
+  with a passing cause (say, a database that was briefly down) is held too.
+- **Dependents wait.** When a container's update fails, containers that depend
+  on it are not updated in that run, nor while the failed image is on hold.
+  Updating one on its own with `--only` or the dashboard is still possible. A
+  registry that cannot be reached does not block anything.
 - **Rollbacks use image IDs, not tags**, so a freshly pushed tag cannot
   impersonate the version you rolled back to.
 - **The original tag is preserved** in the reserved label
@@ -408,7 +418,7 @@ environment, so tokens can be passed with `-e` or Compose `environment`.
 | `drydock.enable` | `true` | Managed? In `label_enable` mode, `true` is required |
 | `drydock.monitor-only` | config | Detect updates, never apply |
 | `drydock.approve` | `false` | Record a pending update; apply only with `--force` or the dashboard's **Approve & update** |
-| `drydock.no-pull` | `false` | Do not pull automatically |
+| `drydock.no-pull` | `false` | Never contact the registry; recreate only when the tag points to a different image locally |
 | `drydock.schedule` | config | Per-container cron/duration |
 | `drydock.depends-on` | – | Comma-separated container names that must update first |
 | `drydock.stop-timeout` | config | Seconds or duration |

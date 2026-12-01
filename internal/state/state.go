@@ -51,13 +51,18 @@ type Entry struct {
 	Snapshot    *model.Snapshot `json:"snapshot,omitempty"`
 }
 
-// Reasons a Pending entry was recorded. Only check/approval entries can be
-// applied from the dashboard; dry-run and monitor-only never change anything.
+// Reasons a Pending entry was recorded. All but dry-run and monitor-only
+// entries can be applied from the dashboard.
 const (
 	PendingReasonCheck       = "check"
 	PendingReasonApproval    = "approval"
 	PendingReasonDryRun      = "dry-run"
 	PendingReasonMonitorOnly = "monitor-only"
+	// PendingReasonHeld marks an image that failed before or was rolled back.
+	PendingReasonHeld = "held"
+	// PendingReasonDependency marks an update waiting for a dependency whose
+	// own update failed.
+	PendingReasonDependency = "dependency"
 )
 
 // Pending is a detected update awaiting manual approval.
@@ -84,6 +89,7 @@ type Data struct {
 	History   []Entry             `json:"history"`
 	Images    map[string][]string `json:"images"`
 	Pending   map[string]Pending  `json:"pending"`
+	Held      map[string][]Hold   `json:"held,omitempty"`
 }
 
 // Store is a concurrency-safe handle to the state file.

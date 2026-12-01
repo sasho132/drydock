@@ -4,8 +4,10 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -32,6 +34,7 @@ type Docker interface {
 	Rollback(ctx context.Context, current *model.Container, target model.Snapshot, health docker.HealthOptions) (string, error)
 	RemoveImage(ctx context.Context, id string) error
 	HasImage(ctx context.Context, id string) bool
+	ImageID(ctx context.Context, ref string) (string, error)
 	RecoverBackup(ctx context.Context, backup *model.Container, name string, opts docker.RecreateOptions) (docker.RecoverAction, error)
 }
 
@@ -47,8 +50,11 @@ type Options struct {
 	CheckOnly bool
 	// DryRun reports what would change without pulling or recreating.
 	DryRun bool
-	// Force applies updates that would otherwise require approval.
+	// Force applies updates that would otherwise require approval. Unless the
+	// run is Scheduled it also retries images that are on hold.
 	Force bool
+	// Scheduled marks a run nobody asked for explicitly.
+	Scheduled bool
 	// Only restricts the run to the named containers (exact name, ID, or
 	// an ID prefix of at least 12 characters).
 	Only []string
@@ -66,6 +72,10 @@ type Outcome struct {
 	NewDigest  string        `json:"new_digest,omitempty"`
 	RolledBack bool          `json:"rolled_back,omitempty"`
 	Duration   time.Duration `json:"duration,omitempty"`
+
+	// blocksDependents is set when an update was available but could not be
+	// applied, so containers depending on this one must not move ahead of it.
+	blocksDependents bool
 }
 
 // Report summarises a run.
@@ -163,11 +173,26 @@ func (e *Engine) Run(ctx context.Context, opts Options) (*Report, error) {
 
 	// Levels are sequential; containers inside a level run concurrently.
 	var outcomes []Outcome
+	blocked := map[string]string{} // container -> dependency that failed
 	for _, level := range levels {
 		if err := ctx.Err(); err != nil {
 			break
 		}
-		outcomes = append(outcomes, e.runLevel(ctx, level, opts)...)
+		for _, p := range level {
+			for _, dep := range p.Requires {
+				if cause, ok := blocked[dep]; ok {
+					blocked[p.Container.Name()] = cause
+					break
+				}
+			}
+		}
+		results := e.runLevel(ctx, level, opts, blocked)
+		for _, o := range results {
+			if o.blocksDependents {
+				blocked[o.Container] = o.Container
+			}
+		}
+		outcomes = append(outcomes, results...)
 	}
 
 	report := &Report{
@@ -187,7 +212,8 @@ func (e *Engine) Run(ctx context.Context, opts Options) (*Report, error) {
 	return report, nil
 }
 
-func (e *Engine) runLevel(ctx context.Context, level policy.Level, opts Options) []Outcome {
+// runLevel processes one level. blocked is only read.
+func (e *Engine) runLevel(ctx context.Context, level policy.Level, opts Options, blocked map[string]string) []Outcome {
 	sem := make(chan struct{}, max(e.cfg.Concurrency, 1))
 	var (
 		wg       sync.WaitGroup
@@ -213,7 +239,7 @@ func (e *Engine) runLevel(ctx context.Context, level policy.Level, opts Options)
 				mu.Unlock()
 				return
 			}
-			o := e.process(ctx, p, opts)
+			o := e.process(ctx, p, opts, blocked[p.Container.Name()])
 			mu.Lock()
 			outcomes = append(outcomes, o)
 			mu.Unlock()
@@ -223,7 +249,9 @@ func (e *Engine) runLevel(ctx context.Context, level policy.Level, opts Options)
 	return outcomes
 }
 
-func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options) (out Outcome) {
+// process handles one container. blockedBy names a dependency whose update
+// failed, or is empty.
+func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options, blockedBy string) (out Outcome) {
 	start := time.Now()
 	c := p.Container
 	out = Outcome{Container: c.Name(), Image: c.ImageRef(), OldImageID: c.ImageID()}
@@ -253,25 +281,28 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options) (ou
 		return finish(state.StatusUpToDate, "image is digest-pinned; it can never move", nil)
 	}
 
-	osName, arch, variant := c.Platform()
-	remote, err := e.resolver.Resolve(ctx, c.ImageRef(), registry.Platform{OS: osName, Arch: arch, Variant: variant})
+	cand, upToDate, err := e.candidate(ctx, p)
 	if err != nil {
 		e.metrics.IncScan("error")
-		return finish(state.StatusFailed, "registry check: "+err.Error(), nil)
+		return finish(state.StatusFailed, err.Error(), nil)
 	}
-	out.NewDigest = remote.Digest
+	out.NewDigest = cand.remote.Digest
 	out.OldDigest = strings.Join(c.LocalDigests(), ",")
-	out.NewImageID = ""
+	digests := []string{cand.remote.Digest, cand.remote.PlatformDigest}
 
-	if digestsMatch(c.LocalDigests(), remote) {
+	if upToDate {
 		e.metrics.IncScan("up_to_date")
 		_ = e.store.TrackImage(c.Name(), c.ImageID())
-		// The image already matches the registry, so any pending record for
-		// this container is stale (for example after an external update).
+		// The container already runs this image, so any pending record or hold
+		// for it is stale (for example after an external update).
 		_ = e.store.ClearPending(c.Name())
-		return finish(state.StatusUpToDate, "", nil)
+		_ = e.store.ReleaseHold(c.Name(), digests, c.ImageID())
+		return finish(state.StatusUpToDate, cand.note, nil)
 	}
 	e.metrics.IncScan("update_available")
+
+	hold, held := e.store.Held(c.Name(), digests, cand.imageID)
+	retryHeld := opts.Force && !opts.Scheduled
 
 	dry := opts.DryRun || e.cfg.DryRun
 	reason := state.PendingReasonCheck
@@ -280,33 +311,50 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options) (ou
 		reason = state.PendingReasonMonitorOnly
 	case dry:
 		reason = state.PendingReasonDryRun
+	case held:
+		reason = state.PendingReasonHeld
 	case p.Approve:
 		reason = state.PendingReasonApproval
 	}
+	pending := func(reason, why string) Outcome {
+		_ = e.recordPending(c, cand, reason)
+		return finish(state.StatusPending, "update available ("+why+")", nil)
+	}
+	onHold := func(h state.Hold) Outcome {
+		out.blocksDependents = h.Reason == state.HoldFailed
+		return pending(state.PendingReasonHeld, holdMessage(h))
+	}
 	switch {
 	case opts.CheckOnly:
-		_ = e.recordPending(c, remote, reason)
-		return finish(state.StatusPending, "update available (check only)", nil)
+		return pending(reason, "check only")
 	case dry:
-		_ = e.recordPending(c, remote, reason)
-		return finish(state.StatusPending, "update available (dry run)", nil)
+		return pending(reason, "dry run")
 	case p.MonitorOnly:
-		_ = e.recordPending(c, remote, reason)
-		return finish(state.StatusPending, "update available (monitor only)", nil)
+		return pending(reason, "monitor only")
+	case held && !retryHeld:
+		return onHold(hold)
+	case blockedBy != "":
+		return pending(state.PendingReasonDependency, "waiting for "+blockedBy+", whose update failed")
 	case p.Approve && !opts.Force:
-		_ = e.recordPending(c, remote, reason)
-		return finish(state.StatusPending, "update available (awaiting approval)", nil)
+		return pending(reason, "awaiting approval")
 	}
 
-	auth := e.resolver.DockerAuth(c.ImageRef())
-	newID, err := e.docker.Pull(ctx, c.ImageRef(), auth)
-	if err != nil {
-		return finish(state.StatusFailed, "pull: "+err.Error(), nil)
-	}
-	if newID == c.ImageID() {
-		_ = e.store.TrackImage(c.Name(), newID)
-		_ = e.store.ClearPending(c.Name())
-		return finish(state.StatusUpToDate, "tag moved but image content is unchanged", nil)
+	newID := cand.imageID
+	if newID == "" {
+		newID, err = e.docker.Pull(ctx, c.ImageRef(), e.resolver.DockerAuth(c.ImageRef()))
+		if err != nil {
+			out.blocksDependents = true
+			return finish(state.StatusFailed, "pull: "+err.Error(), nil)
+		}
+		if newID == c.ImageID() {
+			_ = e.store.TrackImage(c.Name(), newID)
+			_ = e.store.ClearPending(c.Name())
+			return finish(state.StatusUpToDate, "tag moved but image content is unchanged", nil)
+		}
+		// The same image can be published under another digest.
+		if h, ok := e.store.Held(c.Name(), nil, newID); ok && !retryHeld {
+			return onHold(h)
+		}
 	}
 
 	// Re-inspect immediately before replacing: the container may have been
@@ -330,10 +378,17 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options) (ou
 		RemoveVolumes: e.cfg.RemoveVolumes,
 	})
 	if err != nil {
+		out.blocksDependents = true
 		status := state.StatusFailed
 		if res.RolledBack {
 			status = state.StatusRolledBack
 			e.metrics.IncRollback()
+		}
+		// Do not cause the same outage again next cycle. An interrupted update
+		// or a moving tag says nothing about the image itself.
+		if res.RolledBack && ctx.Err() == nil && !errors.Is(err, docker.ErrImageChanged) {
+			e.hold(c.Name(), state.Hold{Digests: digests, ImageID: newID, Reason: state.HoldFailed})
+			_ = e.recordPending(c, cand, state.PendingReasonHeld)
 		}
 		out.RolledBack = res.RolledBack
 		out.NewImageID = newID
@@ -350,6 +405,7 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options) (ou
 	_ = e.store.TrackImage(c.Name(), newID)
 	_ = e.store.TrackImage(c.Name(), res.Snapshot.ImageID)
 	_ = e.store.ClearPending(c.Name())
+	_ = e.store.ReleaseHold(c.Name(), digests, newID)
 	e.pruneImages(ctx, c.Name(), p.Cleanup)
 
 	snap := res.Snapshot
@@ -380,12 +436,61 @@ func (e *Engine) recordWithSnapshot(c *model.Container, out Outcome, snap *model
 	}
 }
 
-func (e *Engine) recordPending(c *model.Container, remote registry.Result, reason string) error {
+// candidate describes the image a container would be updated to.
+type candidate struct {
+	remote registry.Result
+	// imageID is set when the image is already present locally, in which case
+	// nothing is pulled.
+	imageID string
+	// note explains an up-to-date result.
+	note string
+}
+
+// candidate finds the image p's container should run and whether it already
+// does. With no-pull the registry is never contacted: the container follows
+// whatever image its tag refers to locally.
+func (e *Engine) candidate(ctx context.Context, p policy.Policy) (cand candidate, upToDate bool, err error) {
+	c := p.Container
+	if p.NoPull {
+		id, err := e.docker.ImageID(ctx, c.ImageRef())
+		if errors.Is(err, docker.ErrNotFound) {
+			return candidate{note: "no-pull: tag is not present locally"}, true, nil
+		}
+		if err != nil {
+			return candidate{}, false, fmt.Errorf("local image check: %w", err)
+		}
+		return candidate{imageID: id}, id == c.ImageID(), nil
+	}
+	osName, arch, variant := c.Platform()
+	remote, err := e.resolver.Resolve(ctx, c.ImageRef(), registry.Platform{OS: osName, Arch: arch, Variant: variant})
+	if err != nil {
+		return candidate{}, false, fmt.Errorf("registry check: %w", err)
+	}
+	return candidate{remote: remote}, digestsMatch(c.LocalDigests(), remote), nil
+}
+
+// hold stops an image from being applied to a container again automatically.
+func (e *Engine) hold(container string, h state.Hold) {
+	h.Digests = slices.DeleteFunc(h.Digests, func(d string) bool { return d == "" })
+	if err := e.store.AddHold(container, h); err != nil {
+		e.log.Error("could not persist hold", "container", container, "error", err)
+	}
+}
+
+func holdMessage(h state.Hold) string {
+	if h.Reason == state.HoldRolledBack {
+		return "on hold: this image was rolled back manually"
+	}
+	return "on hold: a previous update to this image failed"
+}
+
+func (e *Engine) recordPending(c *model.Container, cand candidate, reason string) error {
 	return e.store.SetPending(state.Pending{
 		Container:  c.Name(),
 		Image:      c.ImageRef(),
 		OldImageID: c.ImageID(),
-		NewDigest:  remote.Digest,
+		NewImageID: cand.imageID,
+		NewDigest:  cand.remote.Digest,
 		Reason:     reason,
 	})
 }
@@ -462,6 +567,13 @@ func (e *Engine) Rollback(ctx context.Context, name string) (Outcome, error) {
 	// Keep the state we rolled back *from* so the operation can be inspected
 	// (and, if desired, reversed) later.
 	e.recordWithSnapshot(current, out, &preRollback, state.StatusRolledBack, out.Message)
+	// Without a hold the next cycle would reapply what was just undone. When
+	// the image did not change there is nothing to hold.
+	if current.ImageID() != entry.Snapshot.ImageID {
+		e.hold(current.Name(), state.Hold{
+			Digests: current.LocalDigests(), ImageID: current.ImageID(), Reason: state.HoldRolledBack,
+		})
+	}
 	// The update that produced this pending entry is no longer applied, so
 	// the stale approval must not linger on the dashboard.
 	_ = e.store.ClearPending(current.Name())

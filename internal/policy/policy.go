@@ -60,6 +60,10 @@ type Policy struct {
 	DependsOn     []string
 	HealthPort    int
 	HealthURL     string
+
+	// Requires lists the managed containers DependsOn resolved to. It is set
+	// by Plan.
+	Requires []string
 }
 
 // Reason explains why a container was excluded from management.
@@ -374,9 +378,11 @@ func Plan(policies []Policy) ([]Level, error) {
 					continue
 				}
 				deps[t] = append(deps[t], name)
+				p.Requires = append(p.Requires, t)
 				indegree[name]++
 			}
 		}
+		byName[name] = p
 	}
 
 	var levels []Level
