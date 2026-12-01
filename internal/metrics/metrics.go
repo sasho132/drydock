@@ -113,9 +113,12 @@ func (r *Registry) WritePrometheus(w io.Writer) {
 	fmt.Fprintf(w, "# TYPE drydock_runs_total counter\n")
 	fmt.Fprintf(w, "drydock_runs_total %d\n", r.runs)
 
-	fmt.Fprintf(w, "# HELP drydock_last_run_timestamp_seconds Unix time of the last completed cycle.\n")
-	fmt.Fprintf(w, "# TYPE drydock_last_run_timestamp_seconds gauge\n")
-	fmt.Fprintf(w, "drydock_last_run_timestamp_seconds %d\n", r.lastRun.Unix())
+	// There is no meaningful timestamp before the first cycle.
+	if !r.lastRun.IsZero() {
+		fmt.Fprintf(w, "# HELP drydock_last_run_timestamp_seconds Unix time of the last completed cycle.\n")
+		fmt.Fprintf(w, "# TYPE drydock_last_run_timestamp_seconds gauge\n")
+		fmt.Fprintf(w, "drydock_last_run_timestamp_seconds %d\n", r.lastRun.Unix())
+	}
 
 	fmt.Fprintf(w, "# HELP drydock_last_run_duration_seconds Duration of the last cycle.\n")
 	fmt.Fprintf(w, "# TYPE drydock_last_run_duration_seconds gauge\n")

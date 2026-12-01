@@ -750,6 +750,7 @@ func setup(ctx context.Context, cfg *config.Config, log *slog.Logger) (*deps, er
 	m := metrics.New()
 	m.SetBuildInfo(version.Version, version.Commit)
 	dispatcher := notify.New(cfg.Notifications, log)
+	dispatcher.OnResult = m.IncNotification
 	eng := engine.New(cfg, rt, reg, store, dispatcher, m, log)
 
 	return &deps{cfg: cfg, docker: rt, store: store, engine: eng, metrics: m}, nil

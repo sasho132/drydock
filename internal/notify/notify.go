@@ -76,7 +76,17 @@ type Dispatcher struct {
 	sinks []sink
 	log   *slog.Logger
 	http  *http.Client
+
+	// OnResult, when set, is called with ResultSent or ResultFailed for every
+	// delivery.
+	OnResult func(result string)
 }
+
+// Delivery results reported to OnResult.
+const (
+	ResultSent   = "sent"
+	ResultFailed = "failed"
+)
 
 type sink struct {
 	cfg config.Notification
@@ -111,8 +121,13 @@ func (d *Dispatcher) Send(ctx context.Context, r Report) {
 		if !s.wants(r) {
 			continue
 		}
+		result := ResultSent
 		if err := d.sendOne(ctx, s.cfg, r); err != nil {
+			result = ResultFailed
 			d.log.Warn("notification failed", "type", s.cfg.Type, "error", err)
+		}
+		if d.OnResult != nil {
+			d.OnResult(result)
 		}
 	}
 }
