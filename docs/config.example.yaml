@@ -75,7 +75,8 @@ registry:
 api:
   enabled: false
   addr: ":8080"
-  # When set, mutating API endpoints require "Authorization: Bearer <token>".
+  # Bearer token for /v1. While empty, API calls that change anything are
+  # disabled. The dashboard does not need it.
   token: ""
   # Embedded web dashboard, served at "/" when the API is enabled.
   ui:

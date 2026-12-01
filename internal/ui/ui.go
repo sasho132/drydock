@@ -426,6 +426,16 @@ func (s *Server) session(r *http.Request) (*session, bool) {
 	return s.decodeSession(c.Value)
 }
 
+// SignedIn reports whether r carries a valid dashboard session. It is always
+// false when no password is configured.
+func (s *Server) SignedIn(r *http.Request) bool {
+	if !s.cfg.API.UI.AuthEnabled() {
+		return false
+	}
+	_, ok := s.session(r)
+	return ok
+}
+
 func (s *Server) withSession(next func(http.ResponseWriter, *http.Request, *session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sess, ok := s.session(r)

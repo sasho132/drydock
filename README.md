@@ -333,7 +333,7 @@ registry:
 api:
   enabled: true
   addr: ":8080"
-  token: ""               # required on mutating endpoints when set
+  token: ""               # required for API changes; empty disables them
   ui:
     enabled: true
     username: admin
@@ -535,7 +535,7 @@ What you get:
 - **History** — filter by container name or outcome.
 - **Settings** — the effective configuration with every secret redacted.
 - **Live jobs** — checks, updates, and rollbacks run in the background; the
-  banner polls `/v1/jobs/{id}` and refreshes the page when the job finishes.
+  banner polls `/jobs/{id}` and refreshes the page when the job finishes.
 - **Responsive** — on phones and tablets the container table becomes labelled
   cards; filters, banners, and action buttons stack instead of overflowing.
 
@@ -553,8 +553,8 @@ What you get:
 - The username defaults to `admin`; override it with `api.ui.username` or
   `--ui-username`.
 
-The JSON API keeps its own `api.token` bearer authentication and is independent
-of the dashboard session.
+The JSON API uses its own `api.token`. A dashboard session can read `/v1` but
+never change anything through it; see [HTTP API](#http-api).
 
 ## HTTP API
 
@@ -576,9 +576,16 @@ Enable with `--api` / `api.enabled: true`.
 | `GET` | `/v1/jobs` | Recent background jobs |
 | `GET` | `/v1/jobs/{id}` | Job status, report, and outcome |
 
-When `api.token` is set, mutating endpoints require
-`Authorization: Bearer <token>`. Read-only endpoints stay open so Prometheus
-and load balancers need no secret.
+Authentication:
+
+| Endpoints | Access |
+|---|---|
+| `/healthz`, `/readyz`, `/metrics` | Always open, so probes and Prometheus need no secret |
+| `POST /v1/*` | `Authorization: Bearer <token>`. Disabled (`403`) while `api.token` is empty |
+| `GET /v1/*` | The token or a signed-in dashboard session. Open only when neither `api.token` nor a dashboard password is set |
+
+History returned by the API leaves out container snapshots, because they
+contain environment variables.
 
 The Compose healthcheck uses `drydock healthcheck`, which probes `/readyz`
 when the API is enabled and otherwise pings the Docker daemon. `/healthz` is

@@ -68,7 +68,7 @@ Common flags:
   --dry-run                 Do everything except pull and recreate
   --api                     Enable the HTTP API, dashboard, and /metrics
   --api-addr ADDR           API listen address (default :8080)
-  --api-token TOKEN         Require a bearer token on mutating API calls
+  --api-token TOKEN         Bearer token for the JSON API; required for changes
   --ui=BOOL                 Serve the web dashboard (default true)
   --ui-username NAME        Dashboard username (default "admin")
   --ui-password PASS        Dashboard password; enables actions. Prefer
@@ -371,6 +371,9 @@ func runDaemon(args []string) int {
 		if err != nil {
 			log.Error("could not start api", "error", err)
 			return 1
+		}
+		if cfg.API.Token == "" {
+			log.Info("no api token set: API calls that change anything are disabled")
 		}
 		srv := api.New(d.engine, cfg, log)
 		go func() {

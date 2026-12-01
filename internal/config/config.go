@@ -106,8 +106,10 @@ func (u UIConfig) AuthEnabled() bool { return u.Password != "" }
 type APIConfig struct {
 	Enabled bool   `yaml:"enabled"`
 	Addr    string `yaml:"addr"`
-	// Token, when set, requires "Authorization: Bearer <token>" on mutating
-	// endpoints. Read-only endpoints and metrics remain open.
+	// Token is required as "Authorization: Bearer <token>" on mutating
+	// endpoints, which are disabled while it is empty. Reading /v1 is open only
+	// when neither Token nor a dashboard password is set. Health and metrics
+	// endpoints are always open.
 	Token string   `yaml:"token"`
 	UI    UIConfig `yaml:"ui"`
 }

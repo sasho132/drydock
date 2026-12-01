@@ -143,13 +143,23 @@ func TestMutationsRequireToken(t *testing.T) {
 	}
 }
 
+func send(method, url, token, body string) (*http.Response, error) {
+	req, err := http.NewRequest(method, url, strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	return http.DefaultClient.Do(req)
+}
+
 func TestUpdateAcceptsContainerList(t *testing.T) {
 	svc := &fakeService{}
-	srv := httptest.NewServer(newTestServer(svc, "").Handler())
+	srv := httptest.NewServer(newTestServer(svc, "tok").Handler())
 	defer srv.Close()
 
-	resp, err := http.Post(srv.URL+"/v1/update", "application/json",
-		strings.NewReader(`{"containers":["web","db"],"force":true}`))
+	resp, err := send(http.MethodPost, srv.URL+"/v1/update", "tok", `{"containers":["web","db"],"force":true}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,10 +171,10 @@ func TestUpdateAcceptsContainerList(t *testing.T) {
 
 func TestRollbackConflict(t *testing.T) {
 	svc := &fakeService{rollbackErr: context.DeadlineExceeded}
-	srv := httptest.NewServer(newTestServer(svc, "").Handler())
+	srv := httptest.NewServer(newTestServer(svc, "tok").Handler())
 	defer srv.Close()
 
-	resp, err := http.Post(srv.URL+"/v1/rollback", "application/json", strings.NewReader(`{"container":"web"}`))
+	resp, err := send(http.MethodPost, srv.URL+"/v1/rollback", "tok", `{"container":"web"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,10 +188,10 @@ func TestRollbackConflict(t *testing.T) {
 }
 
 func TestRollbackRequiresContainer(t *testing.T) {
-	srv := httptest.NewServer(newTestServer(&fakeService{}, "").Handler())
+	srv := httptest.NewServer(newTestServer(&fakeService{}, "tok").Handler())
 	defer srv.Close()
 
-	resp, err := http.Post(srv.URL+"/v1/rollback", "application/json", strings.NewReader(`{}`))
+	resp, err := send(http.MethodPost, srv.URL+"/v1/rollback", "tok", `{}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +202,7 @@ func TestRollbackRequiresContainer(t *testing.T) {
 }
 
 func TestMetricsEndpoint(t *testing.T) {
-	srv := httptest.NewServer(newTestServer(&fakeService{}, "").Handler())
+	srv := httptest.NewServer(newTestServer(&fakeService{}, "tok").Handler())
 	defer srv.Close()
 
 	resp, err := http.Get(srv.URL + "/metrics")
@@ -208,10 +218,10 @@ func TestMetricsEndpoint(t *testing.T) {
 
 func TestJobEndpoints(t *testing.T) {
 	svc := &fakeService{}
-	srv := httptest.NewServer(newTestServer(svc, "").Handler())
+	srv := httptest.NewServer(newTestServer(svc, "tok").Handler())
 	defer srv.Close()
 
-	resp, err := http.Post(srv.URL+"/v1/jobs", "application/json", strings.NewReader(`{"kind":"check"}`))
+	resp, err := send(http.MethodPost, srv.URL+"/v1/jobs", "tok", `{"kind":"check"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +233,7 @@ func TestJobEndpoints(t *testing.T) {
 		t.Errorf("kind = %q", svc.lastJobKind)
 	}
 
-	getResp, err := http.Get(srv.URL + "/v1/jobs/job-1")
+	getResp, err := send(http.MethodGet, srv.URL+"/v1/jobs/job-1", "tok", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +242,7 @@ func TestJobEndpoints(t *testing.T) {
 		t.Fatalf("get status = %d", getResp.StatusCode)
 	}
 
-	missing, _ := http.Get(srv.URL + "/v1/jobs/nope")
+	missing, _ := send(http.MethodGet, srv.URL+"/v1/jobs/nope", "tok", "")
 	missing.Body.Close()
 	if missing.StatusCode != http.StatusNotFound {
 		t.Errorf("missing job status = %d", missing.StatusCode)
@@ -241,10 +251,10 @@ func TestJobEndpoints(t *testing.T) {
 
 func TestJobBusyReturnsConflict(t *testing.T) {
 	svc := &fakeService{jobErr: engine.ErrJobBusy}
-	srv := httptest.NewServer(newTestServer(svc, "").Handler())
+	srv := httptest.NewServer(newTestServer(svc, "tok").Handler())
 	defer srv.Close()
 
-	resp, err := http.Post(srv.URL+"/v1/jobs", "application/json", strings.NewReader(`{}`))
+	resp, err := send(http.MethodPost, srv.URL+"/v1/jobs", "tok", `{}`)
 	if err != nil {
 		t.Fatal(err)
 	}
