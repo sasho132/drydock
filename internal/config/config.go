@@ -67,7 +67,7 @@ type Notification struct {
 	// URL is the destination for webhook/slack sinks.
 	URL string `yaml:"url"`
 	// Events filters which reports are sent: "success", "failure", "update",
-	// "error". Empty means all.
+	// "rollback". Empty means all. See ParseEvent.
 	Events []string `yaml:"events"`
 	// Headers are extra HTTP headers (e.g. authorization) for the sink.
 	Headers map[string]string `yaml:"headers"`
@@ -396,6 +396,11 @@ func (c *Config) Validate() error {
 		}
 		if n.URL == "" {
 			return fmt.Errorf("notifications[%d]: url is required", i)
+		}
+		for _, e := range n.Events {
+			if _, ok := ParseEvent(e); !ok {
+				return fmt.Errorf("notifications[%d]: unknown event %q (use success, failure, update or rollback)", i, e)
+			}
 		}
 	}
 	return nil

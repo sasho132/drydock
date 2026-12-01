@@ -4,13 +4,16 @@ package notify
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sasho132/drydock/internal/config"
 	"github.com/sasho132/drydock/internal/version"
@@ -56,19 +59,72 @@ func (r Report) Summary() string {
 	return strings.Join(parts, ", ")
 }
 
-// Text renders a multi-line human-readable report.
+const (
+	// maxText is Slack's limit for the text of a section block. Longer
+	// messages are rejected as a whole. Counting bytes errs on the safe side.
+	maxText = 3000
+	// maxMessage keeps one verbose error from crowding out other containers.
+	maxMessage = 300
+	// moreReserve is room for the "... and N more" line.
+	moreReserve = 40
+)
+
+// severity orders results so that the ones needing attention come first and
+// survive truncation.
+var severity = map[string]int{"failed": 0, "rolled_back": 1, "updated": 2, "pending": 3}
+
+// Text renders a multi-line human-readable report of at most maxText bytes.
+// Results needing attention come first; the rest is summarised if it does not
+// fit.
 func (r Report) Text() string {
-	var b strings.Builder
-	b.WriteString(r.Summary())
-	b.WriteString(" in ")
-	b.WriteString(r.Duration)
-	for _, res := range r.Results {
-		fmt.Fprintf(&b, "\n  - %s (%s): %s", res.Container, res.Image, res.Status)
-		if res.Message != "" {
-			fmt.Fprintf(&b, " - %s", res.Message)
+	rank := func(res Result) int {
+		if n, ok := severity[res.Status]; ok {
+			return n
 		}
+		return len(severity)
+	}
+	results := slices.Clone(r.Results)
+	slices.SortStableFunc(results, func(a, b Result) int { return cmp.Compare(rank(a), rank(b)) })
+
+	lines := make([]string, len(results))
+	total := 0
+	for i, res := range results {
+		lines[i] = fmt.Sprintf("\n  - %s (%s): %s", shorten(res.Container, maxMessage), shorten(res.Image, maxMessage), res.Status)
+		if res.Message != "" {
+			lines[i] += " - " + shorten(res.Message, maxMessage)
+		}
+		total += len(lines[i])
+	}
+
+	var b strings.Builder
+	b.WriteString(r.Summary() + " in " + r.Duration)
+	if b.Len()+total <= maxText {
+		for _, line := range lines {
+			b.WriteString(line)
+		}
+		return b.String()
+	}
+	for i, line := range lines {
+		if b.Len()+len(line) > maxText-moreReserve {
+			fmt.Fprintf(&b, "\n  ... and %d more", len(lines)-i)
+			break
+		}
+		b.WriteString(line)
 	}
 	return b.String()
+}
+
+// shorten cuts s to at most limit bytes without splitting a character.
+func shorten(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	const ellipsis = "..."
+	cut := limit - len(ellipsis)
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + ellipsis
 }
 
 // Dispatcher fans a report out to all configured sinks.
@@ -136,21 +192,22 @@ func (s sink) wants(r Report) bool {
 	if len(s.cfg.Events) == 0 {
 		return true
 	}
-	have := map[string]bool{"success": r.Failed == 0, "failure": r.Failed > 0}
-	for _, e := range s.cfg.Events {
-		switch strings.ToLower(strings.TrimSpace(e)) {
-		case "update", "updated":
-			if r.Updated > 0 {
-				return true
-			}
-		case "rollback", "rolled_back":
-			if r.RolledBack > 0 {
-				return true
-			}
-		default:
-			if have[strings.ToLower(e)] {
-				return true
-			}
+	// A rolled back update is a failed one, even though the service survived.
+	failed := r.Failed > 0 || r.RolledBack > 0
+	for _, name := range s.cfg.Events {
+		var match bool
+		switch event, _ := config.ParseEvent(name); event {
+		case config.EventSuccess:
+			match = !failed
+		case config.EventFailure:
+			match = failed
+		case config.EventUpdate:
+			match = r.Updated > 0
+		case config.EventRollback:
+			match = r.RolledBack > 0
+		}
+		if match {
+			return true
 		}
 	}
 	return false

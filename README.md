@@ -376,6 +376,15 @@ containers:
     monitor_only: true    # never auto-update the database
 ```
 
+Notification `events` decide which runs are reported; without any, every run is:
+
+| Event | Sent when the run |
+|---|---|
+| `success` | had no failure and no rollback |
+| `failure` | had a failure or a rollback |
+| `update` | updated at least one container |
+| `rollback` | rolled back at least one container |
+
 See [`docs/config.example.yaml`](docs/config.example.yaml) for the full file.
 
 String values support `${VAR}` expansion from the process environment, so

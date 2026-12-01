@@ -331,6 +331,19 @@ func (c *common) apply(cfg *config.Config) {
 	}
 }
 
+// context returns a context that ends on a signal or after --timeout.
+func (c *common) context() (context.Context, context.CancelFunc) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	if c.timeout <= 0 {
+		return ctx, stop
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	return ctx, func() {
+		cancel()
+		stop()
+	}
+}
+
 func (c *common) options() engine.Options {
 	return engine.Options{DryRun: c.dryRun, Force: c.force, Only: c.only}
 }
@@ -440,13 +453,8 @@ func runOnce(args []string, checkOnly bool) int {
 	}
 	log := logx.New(cfg.LogLevel, cfg.LogFormat, os.Stderr)
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := c.context()
 	defer stop()
-	if c.timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, c.timeout)
-		defer cancel()
-	}
 
 	d, err := setup(ctx, cfg, log)
 	if err != nil {
@@ -594,7 +602,7 @@ func runRollback(args []string) int {
 	}
 	log := logx.New(cfg.LogLevel, cfg.LogFormat, os.Stderr)
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := c.context()
 	defer stop()
 
 	d, err := setup(ctx, cfg, log)
