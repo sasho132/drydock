@@ -90,6 +90,7 @@ type Data struct {
 	Images    map[string][]string `json:"images"`
 	Pending   map[string]Pending  `json:"pending"`
 	Held      map[string][]Hold   `json:"held,omitempty"`
+	Stopping  map[string]Stop     `json:"stopping,omitempty"`
 }
 
 // Store is a concurrency-safe handle to the state file. Every method works on

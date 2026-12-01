@@ -32,16 +32,19 @@ type Result struct {
 
 // Report is the payload sent to every sink.
 type Report struct {
-	Host       string    `json:"host,omitempty"`
-	StartedAt  time.Time `json:"started_at"`
-	Duration   string    `json:"duration"`
-	DryRun     bool      `json:"dry_run"`
-	Updated    int       `json:"updated"`
-	Failed     int       `json:"failed"`
-	RolledBack int       `json:"rolled_back"`
-	UpToDate   int       `json:"up_to_date"`
-	Pending    int       `json:"pending"`
-	Results    []Result  `json:"results"`
+	Host      string    `json:"host,omitempty"`
+	StartedAt time.Time `json:"started_at"`
+	Duration  string    `json:"duration"`
+	DryRun    bool      `json:"dry_run"`
+	// Manual marks a rollback an operator asked for, as opposed to one caused
+	// by a failing update.
+	Manual     bool     `json:"manual,omitempty"`
+	Updated    int      `json:"updated"`
+	Failed     int      `json:"failed"`
+	RolledBack int      `json:"rolled_back"`
+	UpToDate   int      `json:"up_to_date"`
+	Pending    int      `json:"pending"`
+	Results    []Result `json:"results"`
 }
 
 // Summary renders a one-line human summary.
@@ -52,6 +55,9 @@ func (r Report) Summary() string {
 	}
 	if r.Pending > 0 {
 		parts = append(parts, fmt.Sprintf("%d pending", r.Pending))
+	}
+	if r.Manual {
+		parts = append(parts, "manual rollback")
 	}
 	if r.DryRun {
 		parts = append(parts, "dry run")
@@ -193,7 +199,8 @@ func (s sink) wants(r Report) bool {
 		return true
 	}
 	// A rolled back update is a failed one, even though the service survived.
-	failed := r.Failed > 0 || r.RolledBack > 0
+	// A rollback someone asked for is not.
+	failed := r.Failed > 0 || (r.RolledBack > 0 && !r.Manual)
 	for _, name := range s.cfg.Events {
 		var match bool
 		switch event, _ := config.ParseEvent(name); event {

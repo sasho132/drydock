@@ -230,6 +230,9 @@ const (
 	restoreTimeout = 2 * time.Minute
 )
 
+// RollbackStopTimeout is the graceful stop window of a manual rollback.
+const RollbackStopTimeout = 30 * time.Second
+
 // detached returns a context that survives cancellation of ctx. Once a
 // container has been stopped, abandoning the sequence would leave the service
 // down, so every mutating and restoring step runs on a detached context. Only
@@ -501,6 +504,13 @@ func primaryNetwork(mode container.NetworkMode, nc *network.NetworkingConfig) st
 	return ""
 }
 
+// Start starts a stopped container, even if ctx is cancelled meanwhile.
+func (r *Runtime) Start(ctx context.Context, id string) error {
+	sctx, cancel := detached(ctx, mutateTimeout)
+	defer cancel()
+	return r.start(sctx, id)
+}
+
 func (r *Runtime) start(ctx context.Context, id string) error {
 	if _, err := r.cli.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
 		return fmt.Errorf("start container %s: %w", short(id), err)
@@ -750,7 +760,7 @@ func (r *Runtime) Rollback(ctx context.Context, current *model.Container, target
 	}
 
 	currentSnap := current.Snapshot()
-	backup, err := r.park(ctx, current, currentSnap, 30*time.Second)
+	backup, err := r.park(ctx, current, currentSnap, RollbackStopTimeout)
 	if err != nil {
 		return "", err
 	}

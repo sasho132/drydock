@@ -12,8 +12,8 @@ import (
 )
 
 // Recover resolves updates that a crash or a kill cut short. Such an update
-// leaves the previous container stopped under its backup name, possibly with
-// nothing running in its place. It is meant to run once at startup, before
+// leaves the previous container stopped, under its backup name or still under
+// its own, possibly with nothing running in its place. It is meant to run once at startup, before
 // the first cycle.
 func (e *Engine) Recover(ctx context.Context, only []string) error {
 	if e.cfg.DryRun {
@@ -45,6 +45,8 @@ func (e *Engine) Recover(ctx context.Context, only []string) error {
 	sort.Slice(found, func(i, j int) bool { return found[i].info.ParkedAt.After(found[j].info.ParkedAt) })
 
 	report := &Report{StartedAt: started.UTC()}
+	stops := e.store.Stops()
+	var handled []string // container IDs
 	seen := map[string]bool{}
 	for _, f := range found {
 		if ctx.Err() != nil {
@@ -66,6 +68,12 @@ func (e *Engine) Recover(ctx context.Context, only []string) error {
 		original := *f.backup
 		original.Inspect.Name = "/" + name
 		p, ok := policy.Recoverable(&original, e.cfg)
+		if !ok && stops[name].ContainerID == f.backup.ID() {
+			// This instance parked it, for example for a manual rollback of a
+			// monitor-only container, so it must also bring it back.
+			p, _ = policy.Resolve(&original, e.cfg)
+			ok = true
+		}
 		if !ok {
 			log.Debug("backup container is not managed by this instance")
 			continue
@@ -97,12 +105,14 @@ func (e *Engine) Recover(ctx context.Context, only []string) error {
 			out.Message = "recovering interrupted update: " + err.Error()
 			log.Error("could not recover interrupted update", "error", err)
 		case action == docker.RecoverFinished:
+			handled = append(handled, f.backup.ID())
 			out.Status = state.StatusUpdated
 			out.Message = "interrupted update finished: replacement is healthy"
 			s := original.Snapshot()
 			snap = &s
 			log.Info(out.Message)
 		default:
+			handled = append(handled, f.backup.ID())
 			out.Status = state.StatusRolledBack
 			out.RolledBack = true
 			out.Message = "interrupted update undone: previous container restored"
@@ -113,6 +123,7 @@ func (e *Engine) Recover(ctx context.Context, only []string) error {
 		e.recordWithSnapshot(&original, out, snap, out.Status, out.Message)
 		report.Outcomes = append(report.Outcomes, out)
 	}
+	report.Outcomes = append(report.Outcomes, e.recoverStops(ctx, only, stops, handled)...)
 	if len(report.Outcomes) > 0 {
 		report.Duration = time.Since(started)
 		e.notifyReport(ctx, report)

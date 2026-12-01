@@ -34,6 +34,7 @@ type Docker interface {
 	Rollback(ctx context.Context, current *model.Container, target model.Snapshot, health docker.HealthOptions) (string, error)
 	RemoveImage(ctx context.Context, id string) error
 	HasImage(ctx context.Context, id string) bool
+	Start(ctx context.Context, id string) error
 	ImageID(ctx context.Context, ref string) (string, error)
 	RecoverBackup(ctx context.Context, backup *model.Container, name string, opts docker.RecreateOptions) (docker.RecoverAction, error)
 }
@@ -85,6 +86,9 @@ type Report struct {
 	DryRun    bool          `json:"dry_run"`
 	Outcomes  []Outcome     `json:"outcomes"`
 	Skipped   int           `json:"skipped"`
+
+	// manual marks a rollback an operator asked for.
+	manual bool
 }
 
 // Counts returns outcomes grouped by status.
@@ -399,6 +403,10 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options, blo
 		Port:    p.HealthPort,
 		URL:     p.HealthURL,
 	}
+	if err := e.beginStop(c, p.StopTimeout); err != nil {
+		out.blocksDependents = true
+		return unchanged(err.Error())
+	}
 	res, err := e.docker.Recreate(ctx, c, docker.RecreateOptions{
 		ImageRef:      c.ImageRef(),
 		ImageID:       newID,
@@ -407,6 +415,7 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options, blo
 		Health:        health,
 		RemoveVolumes: e.cfg.RemoveVolumes,
 	})
+	e.endStop(ctx, c, err != nil)
 	if err != nil {
 		out.blocksDependents = true
 		status := state.StatusFailed
@@ -564,8 +573,8 @@ func (e *Engine) pruneImages(ctx context.Context, container string, cleanup bool
 
 // Rollback restores the container to the state before its last successful
 // update.
-func (e *Engine) Rollback(ctx context.Context, name string) (Outcome, error) {
-	out := Outcome{Container: name}
+func (e *Engine) Rollback(ctx context.Context, name string) (out Outcome, err error) {
+	out = Outcome{Container: name}
 	unlock, err := e.lockRun(ctx)
 	if err != nil {
 		return out, err
@@ -602,7 +611,16 @@ func (e *Engine) Rollback(ctx context.Context, name string) (Outcome, error) {
 	}
 	preRollback := current.Snapshot()
 	health := docker.HealthOptions{Timeout: p.HealthTimeout, Settle: p.Settle, Port: p.HealthPort, URL: p.HealthURL}
-	if _, err := e.docker.Rollback(ctx, current, *entry.Snapshot, health); err != nil {
+	if err := e.beginStop(current, docker.RollbackStopTimeout); err != nil {
+		return out, err
+	}
+	// Report every attempt, also a failed one.
+	defer func() {
+		e.notifyReport(ctx, &Report{StartedAt: start.UTC(), Duration: out.Duration, Outcomes: []Outcome{out}, manual: true})
+	}()
+	_, err = e.docker.Rollback(ctx, current, *entry.Snapshot, health)
+	e.endStop(ctx, current, err != nil)
+	if err != nil {
 		out.Status = state.StatusFailed
 		out.Message = err.Error()
 		out.Duration = time.Since(start)
@@ -760,6 +778,7 @@ func (e *Engine) notifyReport(ctx context.Context, r *Report) {
 		StartedAt: r.StartedAt,
 		Duration:  r.Duration.Round(time.Millisecond).String(),
 		DryRun:    r.DryRun,
+		Manual:    r.manual,
 	}
 	for _, o := range r.Outcomes {
 		switch o.Status {
