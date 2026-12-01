@@ -32,6 +32,15 @@ type fakeDocker struct {
 	removed      []string
 	rollbackFn   func(current *model.Container, target model.Snapshot) (string, error)
 	rollbackCall int
+
+	recoverAction docker.RecoverAction
+	recoverErr    error
+	recovered     []string
+}
+
+func (f *fakeDocker) RecoverBackup(_ context.Context, _ *model.Container, name string, _ docker.RecreateOptions) (docker.RecoverAction, error) {
+	f.recovered = append(f.recovered, name)
+	return f.recoverAction, f.recoverErr
 }
 
 func (f *fakeDocker) Ping(context.Context) error                       { return nil }
@@ -79,9 +88,14 @@ type fakeResolver struct {
 	err    error
 	auth   string
 	block  <-chan struct{}
+	// entered, when set, is closed once Resolve is reached.
+	entered chan struct{}
 }
 
 func (f *fakeResolver) Resolve(context.Context, string, registry.Platform) (registry.Result, error) {
+	if f.entered != nil {
+		close(f.entered)
+	}
 	if f.block != nil {
 		<-f.block
 	}

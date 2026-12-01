@@ -74,6 +74,32 @@ Why this order:
   backup to rename. The snapshot is used to rebuild the old container from its
   image ID instead.
 
+### Interruption and crash recovery
+
+Cancellation is honoured while waiting (pulls, health verification) but never
+in the middle of a mutation: every step after the stop runs on a context that
+is detached from the caller, and a cancelled wait takes the failure path. On
+shutdown the process waits for that path to complete.
+
+A kill skips all of it, so `drydock run` starts by looking for parked
+containers (`<name>_drydock_backup_<unix-nanoseconds>`):
+
+| Found next to the backup | Action |
+|---|---|
+| nothing named `<name>` | restore the backup |
+| `<name>` created but never started | remove it, restore the backup |
+| `<name>` passes verification | remove the backup, record `updated` |
+| `<name>` fails verification | restore the backup, unless rollback is disabled |
+
+The container's own policy applies: opted-out, monitor-only, and out-of-scope
+containers are left alone, as are backups made by older releases and all but
+the newest backup of a container. The run lock is per process, so do not start
+a daemon while a one-shot `drydock update` is in progress on the same host.
+
+Known gap: a kill after the stop is requested but before the rename leaves the
+container stopped under its own name, which cannot be told apart from one
+stopped on purpose. It has to be started by hand.
+
 ## Config sanitisation
 
 `container.Config` returned by `docker inspect` contains the *merged* result of
@@ -90,6 +116,9 @@ place is a classic source of "the config changed after we inspected it" bugs.
 Host ports are the exception: every binding must be re-exposed on create, so
 port bindings are added back to `ExposedPorts`.
 
+Anonymous volumes appear only in the inspected mounts, so they are added to the
+host config as named binds; otherwise the new container would get empty ones.
+
 Network endpoints are sanitised: runtime fields (IP, gateway, endpoint ID, MAC)
 are cleared and stale container-ID aliases removed. Only one endpoint can be
 attached at create time, so the rest are attached with `NetworkConnect`
@@ -100,7 +129,8 @@ immediately afterwards.
 Order of precedence:
 
 1. **Docker healthcheck** — wait for `healthy`; fail immediately on
-   `unhealthy` (Docker has already applied its own retry policy).
+   `unhealthy` (Docker has already applied its own retry policy). `starting`
+   is neither: it can only become healthy, unhealthy, or time out.
 2. **Explicit probe** — `drydock.health-port` (TCP) and optional
    `drydock.health-url` (HTTP path, 2xx/3xx).
 3. **Settle window** — the container must remain running for `settle` without

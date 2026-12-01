@@ -72,6 +72,7 @@ const (
 	ReasonSelf       Reason = "drydock's own container"
 	ReasonInvalid    Reason = "invalid policy label"
 	ReasonNotRunning Reason = "not running"
+	ReasonBackup     Reason = "backup of an interrupted update"
 )
 
 // Skipped describes a container that policy excluded, with a human reason.
@@ -269,6 +270,10 @@ func Select(containers []*model.Container, cfg *config.Config) ([]Policy, []Skip
 	var skipped []Skipped
 
 	for _, c := range containers {
+		if _, ok := model.ParseBackupName(c.Name()); ok {
+			skipped = append(skipped, Skipped{Container: c, Reason: ReasonBackup})
+			continue
+		}
 		p, err := Resolve(c, cfg)
 		if err != nil {
 			skipped = append(skipped, Skipped{Container: c, Reason: ReasonInvalid, Err: err})
@@ -297,6 +302,17 @@ func Select(containers []*model.Container, cfg *config.Config) ([]Policy, []Skip
 		policies = append(policies, p)
 	}
 	return policies, skipped
+}
+
+// Recoverable reports whether this instance may finish or undo an interrupted
+// update of c, and under which policy. It mirrors Select, except that c is
+// expected to be stopped.
+func Recoverable(c *model.Container, cfg *config.Config) (Policy, bool) {
+	p, err := Resolve(c, cfg)
+	if err != nil || !p.Enabled || p.MonitorOnly || p.Self || isSelfContainer(c) || !scopeMatches(c, cfg) {
+		return Policy{}, false
+	}
+	return p, true
 }
 
 func scopeMatches(c *model.Container, cfg *config.Config) bool {

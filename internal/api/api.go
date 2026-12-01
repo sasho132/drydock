@@ -154,8 +154,11 @@ func (s *Server) routes() {
 		job, err := s.engine.StartJob(kind, engine.Options{Only: only, DryRun: body.DryRun, Force: body.Force}, body.Container)
 		if err != nil {
 			code := http.StatusBadRequest
-			if errors.Is(err, engine.ErrJobBusy) {
+			switch {
+			case errors.Is(err, engine.ErrJobBusy):
 				code = http.StatusConflict
+			case errors.Is(err, engine.ErrShuttingDown):
+				code = http.StatusServiceUnavailable
 			}
 			writeError(w, code, err.Error())
 			return
@@ -289,6 +292,9 @@ func (s *Server) ServeListener(ctx context.Context, ln net.Listener) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		WriteTimeout:      15 * time.Minute,
+		// Cancel synchronous runs on shutdown; the engine restores whatever
+		// they had in flight.
+		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 	errCh := make(chan error, 1)
 	go func() {

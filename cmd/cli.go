@@ -343,6 +343,10 @@ type deps struct {
 	metrics *metrics.Registry
 }
 
+// shutdownTimeout bounds the wait for in-flight updates. It stays below the
+// Compose file's stop_grace_period.
+const shutdownTimeout = 110 * time.Second
+
 // runDaemon starts the long-running scheduler and, optionally, the HTTP API.
 func runDaemon(args []string) int {
 	c := newCommon("run", os.Stderr)
@@ -391,12 +395,26 @@ func runDaemon(args []string) int {
 		"api", cfg.API.Enabled,
 	)
 
+	if err := d.engine.Recover(ctx, c.only); err != nil {
+		log.Error("could not check for interrupted updates", "error", err)
+	}
+
 	sched := scheduler.New(d.engine, cfg, log)
 	sched.Immediate = c.initialRun
 	sched.Only = c.only
 	sched.Force = c.force
-	if err := sched.Run(ctx); err != nil {
-		log.Error("scheduler stopped with error", "error", err)
+	schedErr := sched.Run(ctx)
+
+	// Stop intercepting signals so a second one kills the process, then let
+	// any in-flight update finish or undo itself.
+	stop()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := d.engine.Shutdown(shutdownCtx); err != nil {
+		log.Error("an update was still in flight at shutdown; it is recovered on the next start", "error", err)
+	}
+	if schedErr != nil {
+		log.Error("scheduler stopped with error", "error", schedErr)
 		return 1
 	}
 	log.Info("drydock stopped")

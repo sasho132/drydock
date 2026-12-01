@@ -266,7 +266,8 @@ func (c *Container) CreateConfig(newImageRef string) *container.Config {
 }
 
 // CreateHostConfig returns a defensive copy of the host config with links
-// rewritten into the form accepted by the create API.
+// rewritten into the form accepted by the create API and anonymous volumes
+// bound by name so their data follows the container.
 func (c *Container) CreateHostConfig() *container.HostConfig {
 	if c.Inspect.HostConfig == nil {
 		return &container.HostConfig{}
@@ -275,6 +276,7 @@ func (c *Container) CreateHostConfig() *container.HostConfig {
 	for i, l := range hc.Links {
 		hc.Links[i] = NormalizeLink(l)
 	}
+	c.preserveVolumes(hc)
 	return hc
 }
 

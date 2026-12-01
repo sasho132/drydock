@@ -224,81 +224,134 @@ type RecreateResult struct {
 	RolledBack     bool
 }
 
+// Time allowed for each group of Docker calls that must not be interrupted.
+const (
+	mutateTimeout  = 2 * time.Minute
+	restoreTimeout = 2 * time.Minute
+)
+
+// detached returns a context that survives cancellation of ctx. Once a
+// container has been stopped, abandoning the sequence would leave the service
+// down, so every mutating and restoring step runs on a detached context. Only
+// the waiting in between honours cancellation.
+func detached(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), d)
+}
+
 // Recreate replaces a container with a new one built from the same config but
 // a different image. It is designed to never leave the service down: if the
-// new container cannot be created or fails health checks, the previous
-// container is restored.
+// new container cannot be created or fails health checks, or if ctx is
+// cancelled part-way, the previous container is restored.
 func (r *Runtime) Recreate(ctx context.Context, c *model.Container, opts RecreateOptions) (RecreateResult, error) {
 	snap := c.Snapshot()
 	res := RecreateResult{OldContainerID: c.ID(), Snapshot: snap}
 
-	if err := r.Stop(ctx, c, opts.StopTimeout); err != nil {
-		return res, fmt.Errorf("stop old container: %w", err)
-	}
-
-	backup := ""
-	if !c.AutoRemove() {
-		backup = backupName(c.Name())
-		if _, err := r.cli.ContainerRename(ctx, c.ID(), client.ContainerRenameOptions{NewName: backup}); err != nil {
-			_ = r.start(ctx, c.ID())
-			return res, fmt.Errorf("move old container aside: %w", err)
-		}
-		res.BackupName = backup
-	}
-
-	newID, err := r.CreateFromSnapshot(ctx, snap.ForImage(opts.ImageRef), c.Name(), true)
+	backup, err := r.park(ctx, c, snap, opts.StopTimeout)
 	if err != nil {
-		// The half-created container holds the original name, so it must be
-		// removed before the backup can be renamed back.
-		r.removeContainer(ctx, newID, true, false)
-		res.RolledBack = true
-		if rbErr := r.restore(ctx, snap, c.Name(), backup); rbErr != nil {
-			return res, fmt.Errorf("create new container: %w; rollback failed: %v", err, rbErr)
+		return res, err
+	}
+	res.BackupName = backup
+
+	newID := ""
+	abort := func(cause error) (RecreateResult, error) {
+		if rbErr := r.revert(ctx, newID, snap, c.Name(), backup); rbErr != nil {
+			return res, fmt.Errorf("%w; rollback failed: %v", cause, rbErr)
 		}
-		return res, fmt.Errorf("create new container: %w (rolled back)", err)
+		res.RolledBack = true
+		return res, fmt.Errorf("%w (rolled back)", cause)
+	}
+
+	mctx, cancel := detached(ctx, mutateTimeout)
+	defer cancel()
+	newID, err = r.CreateFromSnapshot(mctx, snap.ForImage(opts.ImageRef), c.Name(), true)
+	if err != nil {
+		return abort(fmt.Errorf("create new container: %w", err))
 	}
 	res.NewContainerID = newID
 
 	if opts.ImageID != "" {
-		info, err := r.cli.ContainerInspect(ctx, newID, client.ContainerInspectOptions{})
+		info, err := r.cli.ContainerInspect(mctx, newID, client.ContainerInspectOptions{})
 		if err != nil {
-			r.removeContainer(ctx, newID, true, false)
-			res.RolledBack = true
-			if rbErr := r.restore(ctx, snap, c.Name(), backup); rbErr != nil {
-				return res, fmt.Errorf("inspect new container: %w; rollback failed: %v", err, rbErr)
-			}
-			return res, fmt.Errorf("inspect new container: %w (rolled back)", err)
+			return abort(fmt.Errorf("inspect new container: %w", err))
 		}
 		if got := info.Container.Image; got != opts.ImageID {
 			r.log.Warn("tag moved between pull and create",
 				"container", c.Name(), "pulled", short(opts.ImageID), "created", short(got))
-			r.removeContainer(ctx, newID, true, false)
-			res.RolledBack = true
-			if rbErr := r.restore(ctx, snap, c.Name(), backup); rbErr != nil {
-				return res, fmt.Errorf("image changed during update: %w; rollback failed: %v", ErrImageChanged, rbErr)
-			}
-			return res, fmt.Errorf("image changed between pull and create (rolled back)")
+			return abort(ErrImageChanged)
 		}
 	}
 
 	if err := r.WaitHealthy(ctx, newID, opts.Health); err != nil {
-		if !opts.Rollback {
-			return res, fmt.Errorf("verify new container: %w", err)
+		err = fmt.Errorf("verify new container: %w", err)
+		// An interrupted wait says nothing about the new container, so it is
+		// undone even when rollback on failure is disabled.
+		if !opts.Rollback && ctx.Err() == nil {
+			return res, err
 		}
-		r.removeContainer(ctx, newID, true, false)
-		res.RolledBack = true
-		if rbErr := r.restore(ctx, snap, c.Name(), backup); rbErr != nil {
-			return res, fmt.Errorf("verify new container: %w; rollback failed: %v", err, rbErr)
-		}
-		return res, fmt.Errorf("verify new container: %w (rolled back)", err)
+		return abort(err)
 	}
 
 	// Success: the stopped backup is no longer needed. The image is retained
 	// by the caller according to its keep_images policy.
 	if backup != "" {
-		r.removeContainer(ctx, c.ID(), false, opts.RemoveVolumes)
+		cctx, cancel := detached(ctx, mutateTimeout)
+		defer cancel()
+		r.removeContainer(cctx, c.ID(), false, opts.RemoveVolumes)
 	}
 	return res, nil
+}
+
+// park stops a container and renames it out of the way, returning the backup
+// name. --rm containers vanish when stopped and yield an empty name. On error
+// the container has been started again.
+func (r *Runtime) park(ctx context.Context, c *model.Container, snap model.Snapshot, stopTimeout time.Duration) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err // nothing has been touched yet
+	}
+	sctx, cancel := detached(ctx, stopTimeout+time.Minute)
+	defer cancel()
+
+	undo := func(cause error) (string, error) {
+		rctx, cancel := detached(ctx, restoreTimeout)
+		defer cancel()
+		var err error
+		if c.AutoRemove() {
+			// If the stop did not happen the container is still there.
+			if _, ierr := r.cli.ContainerInspect(rctx, c.ID(), client.ContainerInspectOptions{}); isNotFound(ierr) {
+				err = r.restore(rctx, snap, c.Name(), "")
+			}
+		} else if c.Running() {
+			err = r.start(rctx, c.ID())
+		}
+		if err != nil {
+			return "", fmt.Errorf("%w; restarting it failed: %v", cause, err)
+		}
+		return "", cause
+	}
+
+	if err := r.Stop(sctx, c, stopTimeout); err != nil {
+		return undo(fmt.Errorf("stop old container: %w", err))
+	}
+	if err := ctx.Err(); err != nil {
+		return undo(err)
+	}
+	if c.AutoRemove() {
+		return "", nil
+	}
+	backup := model.BackupName(c.Name(), time.Now())
+	if _, err := r.cli.ContainerRename(sctx, c.ID(), client.ContainerRenameOptions{NewName: backup}); err != nil {
+		return undo(fmt.Errorf("move old container aside: %w", err))
+	}
+	return backup, nil
+}
+
+// revert removes a failed replacement and brings the previous container back.
+// The replacement holds the original name, so it must go first.
+func (r *Runtime) revert(ctx context.Context, newID string, snap model.Snapshot, name, backup string) error {
+	rctx, cancel := detached(ctx, restoreTimeout)
+	defer cancel()
+	r.removeContainer(rctx, newID, true, false)
+	return r.restore(rctx, snap, name, backup)
 }
 
 // restore brings the previous container back after a failed update.
@@ -329,8 +382,60 @@ func (r *Runtime) restore(ctx context.Context, snap model.Snapshot, name, backup
 	return nil
 }
 
+// RecoverAction is what RecoverBackup did with an interrupted update.
+type RecoverAction string
+
+const (
+	// RecoverRestored means the parked container is running under its own
+	// name again.
+	RecoverRestored RecoverAction = "restored"
+	// RecoverFinished means the replacement was healthy and the backup was
+	// removed.
+	RecoverFinished RecoverAction = "finished"
+	// RecoverSkipped means both containers were left untouched.
+	RecoverSkipped RecoverAction = "skipped"
+)
+
+// RecoverBackup resolves an update that was cut short by a crash, leaving
+// backup parked while name may or may not exist.
+func (r *Runtime) RecoverBackup(ctx context.Context, backup *model.Container, name string, opts RecreateOptions) (RecoverAction, error) {
+	info, err := r.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
+	newID := ""
+	switch {
+	case isNotFound(err):
+		// Interrupted before the replacement was created.
+	case err != nil:
+		return RecoverSkipped, fmt.Errorf("inspect %s: %w", name, err)
+	default:
+		newID = info.Container.ID
+		// A replacement that was created but never started is always discarded.
+		if replacement := (&model.Container{Inspect: info.Container}); replacement.Status() != "created" {
+			verr := r.WaitHealthy(ctx, newID, opts.Health)
+			if ctx.Err() != nil {
+				return RecoverSkipped, ctx.Err()
+			}
+			if verr == nil {
+				rctx, cancel := detached(ctx, mutateTimeout)
+				defer cancel()
+				if err := r.RemoveContainer(rctx, backup.ID(), false); err != nil {
+					return RecoverSkipped, err
+				}
+				return RecoverFinished, nil
+			}
+			if !opts.Rollback {
+				return RecoverSkipped, fmt.Errorf("replacement is not healthy and rollback is disabled: %w", verr)
+			}
+		}
+	}
+	if err := r.revert(ctx, newID, model.Snapshot{}, name, backup.Name()); err != nil {
+		return RecoverSkipped, err
+	}
+	return RecoverRestored, nil
+}
+
 // CreateFromSnapshot creates (and optionally starts) a container from a stored
-// snapshot, naming it name.
+// snapshot, naming it name. If a later step fails the ID of the half-built
+// container is returned with the error; the caller must remove it.
 func (r *Runtime) CreateFromSnapshot(ctx context.Context, snap model.Snapshot, name string, start bool) (string, error) {
 	if snap.Config == nil || snap.HostConfig == nil {
 		return "", errors.New("snapshot is missing container configuration")
@@ -373,8 +478,7 @@ func (r *Runtime) CreateFromSnapshot(ctx context.Context, snap model.Snapshot, n
 	}
 	for netName, ep := range extraNetworks {
 		if _, err := r.cli.NetworkConnect(ctx, netName, client.NetworkConnectOptions{Container: created.ID, EndpointConfig: ep}); err != nil {
-			r.removeContainer(ctx, created.ID, true, false)
-			return "", fmt.Errorf("connect %s: %w", netName, err)
+			return created.ID, fmt.Errorf("connect %s: %w", netName, err)
 		}
 	}
 	if start {
@@ -449,7 +553,6 @@ func (r *Runtime) WaitHealthy(ctx context.Context, id string, opts HealthOptions
 	if settle <= 0 {
 		settle = 2 * time.Second
 	}
-	deadline := time.Now().Add(timeout)
 	started := time.Now()
 
 	var runningSince time.Time
@@ -470,6 +573,14 @@ func (r *Runtime) WaitHealthy(ctx context.Context, id string, opts HealthOptions
 			return fmt.Errorf("container restarted %d time(s) during startup", c.RestartCount()-initialRestarts)
 		}
 
+		// A healthcheck cannot pass before its first probe has run, so never
+		// give up earlier than that.
+		if first := firstHealthProbe(info.Container); c.Health() == "starting" && first > timeout {
+			r.log.Info("extending health timeout to cover the first healthcheck probe",
+				"id", short(id), "health_timeout", timeout, "extended_to", first)
+			timeout = first
+		}
+
 		switch c.Health() {
 		case "healthy":
 			return nil
@@ -481,7 +592,11 @@ func (r *Runtime) WaitHealthy(ctx context.Context, id string, opts HealthOptions
 			if runningSince.IsZero() {
 				runningSince = time.Now()
 			}
-			if opts.Port > 0 {
+			if c.Health() == "starting" {
+				// Docker is still deciding. Neither the probe nor the settle
+				// window may overrule a declared healthcheck.
+				lastProbe = errors.New("healthcheck is still starting")
+			} else if opts.Port > 0 {
 				if err := probe(ctx, info.Container, opts); err == nil {
 					return nil
 				} else {
@@ -501,7 +616,7 @@ func (r *Runtime) WaitHealthy(ctx context.Context, id string, opts HealthOptions
 			}
 		}
 
-		if time.Now().After(deadline) {
+		if time.Since(started) > timeout {
 			if lastProbe != nil {
 				return fmt.Errorf("timed out after %s waiting for health (last probe: %v)", timeout, lastProbe)
 			}
@@ -513,6 +628,23 @@ func (r *Runtime) WaitHealthy(ctx context.Context, id string, opts HealthOptions
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+}
+
+// firstHealthProbe returns how long Docker may need to finish the first probe
+// of a container's healthcheck, or 0 if it has none.
+func firstHealthProbe(info container.InspectResponse) time.Duration {
+	if info.Config == nil || info.Config.Healthcheck == nil {
+		return 0
+	}
+	hc := info.Config.Healthcheck
+	interval, probeTimeout := hc.Interval, hc.Timeout
+	if interval <= 0 {
+		interval = 30 * time.Second // Docker default
+	}
+	if probeTimeout <= 0 {
+		probeTimeout = 30 * time.Second // Docker default
+	}
+	return interval + probeTimeout + 5*time.Second
 }
 
 func probe(ctx context.Context, info container.InspectResponse, opts HealthOptions) error {
@@ -585,19 +717,6 @@ func containerIP(info container.InspectResponse) string {
 	return ""
 }
 
-func backupName(name string) string {
-	// Docker names must match [a-zA-Z0-9][a-zA-Z0-9_.-]*; an underscore keeps
-	// the name valid without colliding with user names.
-	return fmt.Sprintf("%s_drydock_backup_%d", truncateName(name, 40), time.Now().Unix())
-}
-
-func truncateName(name string, maxLen int) string {
-	if len(name) <= maxLen {
-		return name
-	}
-	return name[:maxLen]
-}
-
 func firstName(names []string) string {
 	if len(names) == 0 {
 		return ""
@@ -631,37 +750,34 @@ func (r *Runtime) Rollback(ctx context.Context, current *model.Container, target
 	}
 
 	currentSnap := current.Snapshot()
-	if err := r.Stop(ctx, current, 30*time.Second); err != nil {
-		return "", fmt.Errorf("stop current container: %w", err)
-	}
-
-	backup := ""
-	if !current.AutoRemove() {
-		backup = backupName(current.Name())
-		if _, err := r.cli.ContainerRename(ctx, current.ID(), client.ContainerRenameOptions{NewName: backup}); err != nil {
-			_ = r.start(ctx, current.ID())
-			return "", fmt.Errorf("move current container aside: %w", err)
-		}
-	}
-
-	newID, err := r.CreateFromSnapshot(ctx, target.ForImage(target.ImageID), current.Name(), true)
+	backup, err := r.park(ctx, current, currentSnap, 30*time.Second)
 	if err != nil {
-		if rbErr := r.restore(ctx, currentSnap, current.Name(), backup); rbErr != nil {
-			return "", fmt.Errorf("create rollback container: %w; restoring current state failed: %v", err, rbErr)
-		}
-		return "", fmt.Errorf("create rollback container: %w", err)
+		return "", err
 	}
 
-	if err := r.WaitHealthy(ctx, newID, health); err != nil {
-		r.removeContainer(ctx, newID, true, false)
-		if rbErr := r.restore(ctx, currentSnap, current.Name(), backup); rbErr != nil {
-			return "", fmt.Errorf("rollback container unhealthy: %w; restoring current state failed: %v", err, rbErr)
+	newID := ""
+	abort := func(cause error) (string, error) {
+		if rbErr := r.revert(ctx, newID, currentSnap, current.Name(), backup); rbErr != nil {
+			return "", fmt.Errorf("%w; restoring current state failed: %v", cause, rbErr)
 		}
-		return "", fmt.Errorf("rollback container unhealthy: %w", err)
+		return "", cause
+	}
+
+	mctx, cancel := detached(ctx, mutateTimeout)
+	defer cancel()
+	target = target.WithVolumesOf(current).ForImage(target.ImageID)
+	newID, err = r.CreateFromSnapshot(mctx, target, current.Name(), true)
+	if err != nil {
+		return abort(fmt.Errorf("create rollback container: %w", err))
+	}
+	if err := r.WaitHealthy(ctx, newID, health); err != nil {
+		return abort(fmt.Errorf("rollback container unhealthy: %w", err))
 	}
 
 	if backup != "" {
-		r.removeContainer(ctx, current.ID(), false, false)
+		cctx, cancel := detached(ctx, mutateTimeout)
+		defer cancel()
+		r.removeContainer(cctx, current.ID(), false, false)
 	}
 	return newID, nil
 }
