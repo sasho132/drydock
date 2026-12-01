@@ -192,16 +192,18 @@ func (s sink) wants(r Report) bool {
 	if len(s.cfg.Events) == 0 {
 		return true
 	}
-	for _, e := range s.cfg.Events {
+	// A rolled back update is a failed one, even though the service survived.
+	failed := r.Failed > 0 || r.RolledBack > 0
+	for _, name := range s.cfg.Events {
 		var match bool
-		switch strings.ToLower(strings.TrimSpace(e)) {
-		case "success":
-			match = r.Failed == 0
-		case "failure":
-			match = r.Failed > 0
-		case "update", "updated":
+		switch event, _ := config.ParseEvent(name); event {
+		case config.EventSuccess:
+			match = !failed
+		case config.EventFailure:
+			match = failed
+		case config.EventUpdate:
 			match = r.Updated > 0
-		case "rollback", "rolled_back":
+		case config.EventRollback:
 			match = r.RolledBack > 0
 		}
 		if match {
