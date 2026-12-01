@@ -137,10 +137,34 @@ func New(cfg *config.Config, d Docker, r Resolver, st *state.Store, n *notify.Di
 	}
 }
 
+// lockRun serialises cycles, rollbacks, and recovery, first within this process
+// and then against every other process sharing the state file.
+func (e *Engine) lockRun(ctx context.Context) (unlock func(), err error) {
+	e.runMu.Lock()
+	release, err := e.store.Lock(ctx, func() {
+		e.log.Info("waiting for another drydock process to finish")
+	})
+	switch {
+	case errors.Is(err, state.ErrLockUnsupported):
+		e.log.Warn("running without a lock between processes", "state_file", e.store.Path(), "error", err)
+		return e.runMu.Unlock, nil
+	case err != nil:
+		e.runMu.Unlock()
+		return nil, err
+	}
+	return func() {
+		release()
+		e.runMu.Unlock()
+	}, nil
+}
+
 // Run performs one complete cycle.
 func (e *Engine) Run(ctx context.Context, opts Options) (*Report, error) {
-	e.runMu.Lock()
-	defer e.runMu.Unlock()
+	unlock, err := e.lockRun(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	started := time.Now()
 	containers, err := e.docker.List(ctx)
 	if err != nil {
@@ -256,6 +280,7 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options, blo
 	c := p.Container
 	out = Outcome{Container: c.Name(), Image: c.ImageRef(), OldImageID: c.ImageID()}
 
+	repeated := false
 	finish := func(status state.Status, msg string, snap *model.Snapshot) Outcome {
 		out.Status = status
 		out.Message = msg
@@ -270,10 +295,15 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options, blo
 		e.metrics.IncUpdate(string(status))
 		// History is an audit trail of changes, not of every scan. Keep it to
 		// events an operator may need to investigate or reverse.
-		if status == state.StatusUpdated || status == state.StatusFailed || status == state.StatusRolledBack {
+		if !repeated && (status == state.StatusUpdated || status == state.StatusFailed || status == state.StatusRolledBack) {
 			e.recordWithSnapshot(c, out, snap, status, msg)
 		}
 		return out
+	}
+	// unchanged reports a failure that did not touch the container.
+	unchanged := func(msg string) Outcome {
+		repeated = e.repeats(c.Name(), msg)
+		return finish(state.StatusFailed, msg, nil)
 	}
 
 	if c.Pinned() {
@@ -284,7 +314,7 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options, blo
 	cand, upToDate, err := e.candidate(ctx, p)
 	if err != nil {
 		e.metrics.IncScan("error")
-		return finish(state.StatusFailed, err.Error(), nil)
+		return unchanged(err.Error())
 	}
 	out.NewDigest = cand.remote.Digest
 	out.OldDigest = strings.Join(c.LocalDigests(), ",")
@@ -344,7 +374,7 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options, blo
 		newID, err = e.docker.Pull(ctx, c.ImageRef(), e.resolver.DockerAuth(c.ImageRef()))
 		if err != nil {
 			out.blocksDependents = true
-			return finish(state.StatusFailed, "pull: "+err.Error(), nil)
+			return unchanged("pull: " + err.Error())
 		}
 		if newID == c.ImageID() {
 			_ = e.store.TrackImage(c.Name(), newID)
@@ -469,6 +499,23 @@ func (e *Engine) candidate(ctx context.Context, p policy.Policy) (cand candidate
 	return candidate{remote: remote}, digestsMatch(c.LocalDigests(), remote), nil
 }
 
+// repeatWindow is how long an ongoing failure is represented by a single
+// history entry.
+const repeatWindow = 24 * time.Hour
+
+// repeats reports whether msg continues the failure recorded last, such as a
+// registry that stays unreachable. The details may vary between attempts, so
+// only the kind before the first colon is compared.
+func (e *Engine) repeats(container, msg string) bool {
+	last, ok := e.store.Last(container)
+	if !ok || last.Status != state.StatusFailed || time.Since(last.Time) > repeatWindow {
+		return false
+	}
+	was, _, _ := strings.Cut(last.Message, ":")
+	is, _, _ := strings.Cut(msg, ":")
+	return was == is
+}
+
 // hold stops an image from being applied to a container again automatically.
 func (e *Engine) hold(container string, h state.Hold) {
 	h.Digests = slices.DeleteFunc(h.Digests, func(d string) bool { return d == "" })
@@ -518,10 +565,13 @@ func (e *Engine) pruneImages(ctx context.Context, container string, cleanup bool
 // Rollback restores the container to the state before its last successful
 // update.
 func (e *Engine) Rollback(ctx context.Context, name string) (Outcome, error) {
-	e.runMu.Lock()
-	defer e.runMu.Unlock()
-	start := time.Now()
 	out := Outcome{Container: name}
+	unlock, err := e.lockRun(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer unlock()
+	start := time.Now()
 
 	entry, ok := e.store.LastSuccessful(name)
 	if !ok || entry.Snapshot == nil {

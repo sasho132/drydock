@@ -93,8 +93,8 @@ containers (`<name>_drydock_backup_<unix-nanoseconds>`):
 
 The container's own policy applies: opted-out, monitor-only, and out-of-scope
 containers are left alone, as are backups made by older releases and all but
-the newest backup of a container. The run lock is per process, so do not start
-a daemon while a one-shot `drydock update` is in progress on the same host.
+the newest backup of a container. Recovery takes the run lock, so it
+waits for a one-shot `drydock update` that is still in progress.
 
 Known gap: a kill after the stop is requested but before the rename leaves the
 container stopped under its own name, which cannot be told apart from one
@@ -162,13 +162,16 @@ without any network call.
 - Levels run sequentially; within a level, up to `concurrency` containers are
   updated in parallel.
 - A single engine mutex serialises the whole cycle, so the scheduler and API
-  cannot interleave updates.
+  cannot interleave updates. Inside it an advisory lock (`flock`) on
+  `<state file>.lock` does the same between processes. The kernel releases it
+  when a process dies, so it cannot go stale.
 
 ## State
 
 `state.json` holds:
 
-- `history`: append-only audit entries (capped at 2000), each optionally
+- `history`: append-only audit entries (capped at 2000; trimming
+  keeps each container's latest rollback point), each optionally
   carrying the snapshot of the container *before* the change;
 - `images`: per-container image-ID history used for pruning while keeping
   rollback versions;
@@ -180,6 +183,12 @@ without any network call.
 Writes go to a temporary file in the same directory, are `fsync`ed, and are
 then atomically renamed over the old file. A crash therefore leaves either the
 old complete file or the new complete file, never a truncated one.
+
+Every access first checks whether another process has replaced the file and
+reloads it if so. A file that cannot be parsed is never overwritten.
+
+A check or pull that keeps failing the same way is recorded once per day, not
+once per cycle.
 
 ## Rollback target selection
 

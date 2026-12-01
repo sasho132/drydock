@@ -92,11 +92,14 @@ type Data struct {
 	Held      map[string][]Hold   `json:"held,omitempty"`
 }
 
-// Store is a concurrency-safe handle to the state file.
+// Store is a concurrency-safe handle to the state file. Every method works on
+// the file's current contents, including changes by other processes; hold Lock
+// to keep other processes out across several calls.
 type Store struct {
 	path string
 	mu   sync.Mutex
 	data Data
+	seen os.FileInfo // the state file as last read or written
 }
 
 const (
@@ -117,24 +120,9 @@ func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create state directory: %w", err)
 	}
-	b, err := os.ReadFile(path)
-	switch {
-	case err == nil:
-		if err := json.Unmarshal(b, &s.data); err != nil {
-			return nil, fmt.Errorf("parse state file %q: %w", path, err)
-		}
-	case errors.Is(err, os.ErrNotExist):
-		// Fresh install.
-	default:
-		return nil, fmt.Errorf("read state file %q: %w", path, err)
+	if err := s.loadLocked(); err != nil {
+		return nil, err
 	}
-	if s.data.Images == nil {
-		s.data.Images = map[string][]string{}
-	}
-	if s.data.Pending == nil {
-		s.data.Pending = map[string]Pending{}
-	}
-	s.data.Version = formatVersion
 	return s, nil
 }
 
@@ -145,6 +133,9 @@ func (s *Store) Path() string { return s.path }
 func (s *Store) Append(e Entry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.refreshLocked(); err != nil {
+		return err
+	}
 	if e.ID == "" {
 		e.ID = newID()
 	}
@@ -152,9 +143,7 @@ func (s *Store) Append(e Entry) error {
 		e.Time = time.Now().UTC()
 	}
 	s.data.History = append(s.data.History, e)
-	if len(s.data.History) > maxHistory {
-		s.data.History = s.data.History[len(s.data.History)-maxHistory:]
-	}
+	s.data.History = trim(s.data.History, maxHistory, maxRollbackPoints)
 	return s.saveLocked()
 }
 
@@ -162,6 +151,7 @@ func (s *Store) Append(e Entry) error {
 func (s *Store) History(limit int) []Entry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = s.refreshLocked() // on error, answer from memory
 	out := make([]Entry, len(s.data.History))
 	copy(out, s.data.History)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Time.After(out[j].Time) })
@@ -176,9 +166,23 @@ func (s *Store) History(limit int) []Entry {
 func (s *Store) LastSuccessful(container string) (Entry, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = s.refreshLocked() // on error, answer from memory
 	for i := len(s.data.History) - 1; i >= 0; i-- {
 		e := s.data.History[i]
-		if e.Container == container && e.Status == StatusUpdated && e.Snapshot != nil {
+		if e.Container == container && e.rollbackPoint() {
+			return e, true
+		}
+	}
+	return Entry{}, false
+}
+
+// Last returns the most recent history entry for a container.
+func (s *Store) Last(container string) (Entry, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = s.refreshLocked() // on error, answer from memory
+	for i := len(s.data.History) - 1; i >= 0; i-- {
+		if e := s.data.History[i]; e.Container == container {
 			return e, true
 		}
 	}
@@ -192,6 +196,9 @@ func (s *Store) TrackImage(container, imageID string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.refreshLocked(); err != nil {
+		return err
+	}
 	list := s.data.Images[container]
 	for _, existing := range list {
 		if existing == imageID {
@@ -207,6 +214,7 @@ func (s *Store) TrackImage(container, imageID string) error {
 func (s *Store) ImagesToPrune(container string, keep int) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = s.refreshLocked() // on error, answer from memory
 	list := s.data.Images[container]
 	if keep < 0 {
 		keep = 0
@@ -237,6 +245,9 @@ func (s *Store) ForgetImage(container, imageID string) {
 func (s *Store) Save() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.refreshLocked(); err != nil {
+		return err
+	}
 	return s.saveLocked()
 }
 
@@ -244,6 +255,9 @@ func (s *Store) Save() error {
 func (s *Store) SetPending(p Pending) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.refreshLocked(); err != nil {
+		return err
+	}
 	if p.DetectedAt.IsZero() {
 		p.DetectedAt = time.Now().UTC()
 	}
@@ -256,6 +270,9 @@ func (s *Store) SetPending(p Pending) error {
 func (s *Store) ClearPending(container string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.refreshLocked(); err != nil {
+		return err
+	}
 	delete(s.data.Pending, container)
 	return s.saveLocked()
 }
@@ -264,6 +281,7 @@ func (s *Store) ClearPending(container string) error {
 func (s *Store) Pending() []Pending {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = s.refreshLocked() // on error, answer from memory
 	out := make([]Pending, 0, len(s.data.Pending))
 	for _, p := range s.data.Pending {
 		out = append(out, p)
@@ -298,12 +316,18 @@ func (s *Store) saveLocked() error {
 		tmp.Close()
 		return fmt.Errorf("sync state: %w", err)
 	}
+	fi, err := tmp.Stat()
+	if err != nil {
+		tmp.Close()
+		return fmt.Errorf("stat state: %w", err)
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
 	if err := os.Rename(tmpName, s.path); err != nil {
 		return fmt.Errorf("replace state file: %w", err)
 	}
+	s.seen = fi
 	return nil
 }
 
