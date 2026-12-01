@@ -52,7 +52,8 @@ The prefix is configurable with `label_prefix` / `DRYDOCK_LABEL_PREFIX`.
 
 Watchtower accepts Shoutrrr URLs. Drydock has three sinks:
 
-- `slack` — Slack-compatible incoming webhook;
+- `slack` — Slack-compatible incoming webhook; long reports are cut to Slack's
+  3000-character limit, failures first;
 - `webhook` — the full report as JSON, with custom headers;
 - `json` — identical to webhook, kept as an explicit name.
 

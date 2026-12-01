@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/sasho132/drydock/internal/config"
 )
@@ -101,6 +103,8 @@ func TestEventsFilterDeliveries(t *testing.T) {
 		{[]string{"success"}, Report{Failed: 1}, false},
 		{[]string{"rollback"}, Report{RolledBack: 1}, true},
 		{[]string{"rolled_back"}, Report{}, false},
+		{[]string{" failure "}, Report{Failed: 1}, true},
+		{[]string{" Success\t"}, Report{}, true},
 		{[]string{"update", "rollback"}, Report{RolledBack: 1}, true},
 		{[]string{"nonsense"}, Report{Updated: 1, Failed: 1}, false},
 	}
@@ -139,5 +143,46 @@ func TestDisabled(t *testing.T) {
 	none.Send(context.Background(), report()) // must not panic
 	if none.Enabled() || New(nil, quiet).Enabled() || New([]config.Notification{{Type: "pigeon"}}, quiet).Enabled() {
 		t.Error("dispatcher without usable sinks must be disabled")
+	}
+}
+
+func TestTextFitsSlackAndKeepsFailures(t *testing.T) {
+	r := Report{Duration: "1s", Failed: 1, RolledBack: 1}
+	for range 200 {
+		r.Results = append(r.Results, Result{Container: "up-to-date", Image: "registry.example.com/team/app:latest", Status: "up_to_date"})
+	}
+	r.Results = append(r.Results,
+		Result{Container: "undone", Image: "app", Status: "rolled_back"},
+		Result{Container: "broken", Image: "app", Status: "failed", Message: strings.Repeat("é", 5000)})
+	text := r.Text()
+	if len(text) > maxText || !utf8.ValidString(text) {
+		t.Fatalf("length = %d, valid = %v", len(text), utf8.ValidString(text))
+	}
+	broken, undone, ok := strings.Index(text, "broken"), strings.Index(text, "undone"), strings.Index(text, "up-to-date")
+	if broken < 0 || broken > undone || undone > ok {
+		t.Errorf("failures must come first: %s", text)
+	}
+	// Every container is either listed or counted.
+	listed := strings.Count(text, "\n  - ")
+	if want := fmt.Sprintf("\n  ... and %d more", len(r.Results)-listed); !strings.HasSuffix(text, want) {
+		t.Errorf("text ends %q, want %q", text[len(text)-40:], want)
+	}
+	if r.Results[0].Container != "up-to-date" {
+		t.Error("Text must not reorder the report")
+	}
+}
+
+func TestTextIsCompleteWhenItFits(t *testing.T) {
+	// Every size up to and past the limit: never too long, never a needless cut.
+	for n := range 120 {
+		r := Report{Duration: "1s"}
+		for range n {
+			r.Results = append(r.Results, Result{Container: "web", Image: "app:latest", Status: "up_to_date"})
+		}
+		text := r.Text()
+		full := len(r.Summary()+" in 1s") + n*len("\n  - web (app:latest): up_to_date")
+		if len(text) > maxText || strings.Contains(text, " more") != (full > maxText) {
+			t.Fatalf("%d results: length %d, full %d", n, len(text), full)
+		}
 	}
 }

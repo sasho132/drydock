@@ -208,6 +208,27 @@ func TestOneShotCommands(t *testing.T) {
 	}
 }
 
+func TestTimeoutLimitsWaitingForTheLock(t *testing.T) {
+	dir := isolate(t)
+	host := fakeDocker(t)
+	store, err := state.Open(filepath.Join(dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := store.Lock(context.Background(), nil)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer release()
+	for _, args := range [][]string{{"rollback", "web"}, {"update"}, {"check"}} {
+		start := time.Now()
+		code, _ := run(t, append(args, "--docker-host", host, "--timeout", "200ms")...)
+		if took := time.Since(start); code != 1 || took > 5*time.Second {
+			t.Errorf("%s: code = %d after %s", args[0], code, took)
+		}
+	}
+}
+
 func TestPrintReport(t *testing.T) {
 	var b strings.Builder
 	report := &engine.Report{DryRun: true, Outcomes: []engine.Outcome{
