@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/sasho/drydock/internal/docker"
-	"github.com/sasho/drydock/internal/model"
-	"github.com/sasho/drydock/internal/registry"
-	"github.com/sasho/drydock/internal/state"
+	"github.com/sasho132/drydock/internal/docker"
+	"github.com/sasho132/drydock/internal/model"
+	"github.com/sasho132/drydock/internal/registry"
+	"github.com/sasho132/drydock/internal/state"
 )
 
 func (h *harness) run(t *testing.T, opts Options) map[string]Outcome {

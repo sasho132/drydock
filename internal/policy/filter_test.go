@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/moby/moby/api/types/container"
-	"github.com/sasho/drydock/internal/config"
-	"github.com/sasho/drydock/internal/model"
+	"github.com/sasho132/drydock/internal/config"
+	"github.com/sasho132/drydock/internal/model"
 )
 
 func named(name, id string) Policy {

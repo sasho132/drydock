@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sasho/drydock/internal/config"
+	"github.com/sasho132/drydock/internal/config"
 )
 
 func newTestClient(auths map[string]config.Auth) *Client {

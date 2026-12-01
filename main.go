@@ -8,7 +8,7 @@ package main
 import (
 	"os"
 
-	"github.com/sasho/drydock/cmd"
+	"github.com/sasho132/drydock/cmd"
 )
 
 func main() {

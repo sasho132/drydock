@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sasho/drydock/internal/model"
+	"github.com/sasho132/drydock/internal/model"
 )
 
 func TestPersistAndReload(t *testing.T) {

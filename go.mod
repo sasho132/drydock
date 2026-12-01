@@ -1,4 +1,4 @@
-module github.com/sasho/drydock
+module github.com/sasho132/drydock
 
 go 1.25
 

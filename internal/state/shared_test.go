@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sasho/drydock/internal/model"
+	"github.com/sasho132/drydock/internal/model"
 )
 
 func open(t *testing.T, path string) *Store {

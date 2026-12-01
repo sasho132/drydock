@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sasho/drydock/internal/model"
+	"github.com/sasho132/drydock/internal/model"
 )
 
 // Status describes the outcome recorded for a container.

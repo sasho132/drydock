@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sasho/drydock/internal/config"
-	"github.com/sasho/drydock/internal/model"
+	"github.com/sasho132/drydock/internal/config"
+	"github.com/sasho132/drydock/internal/model"
 )
 
 // Well-known label suffixes. The full key is "<prefix>.<suffix>", for example

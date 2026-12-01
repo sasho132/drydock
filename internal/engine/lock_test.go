@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sasho/drydock/internal/registry"
-	"github.com/sasho/drydock/internal/state"
+	"github.com/sasho132/drydock/internal/registry"
+	"github.com/sasho132/drydock/internal/state"
 )
 
 func TestRunsWaitForOtherProcesses(t *testing.T) {

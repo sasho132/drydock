@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sasho/drydock/internal/config"
-	"github.com/sasho/drydock/internal/version"
+	"github.com/sasho132/drydock/internal/config"
+	"github.com/sasho132/drydock/internal/version"
 )
 
 // Result is the notifiable outcome for one container.
