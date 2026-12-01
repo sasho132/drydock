@@ -33,9 +33,16 @@ type fakeDocker struct {
 	rollbackFn   func(current *model.Container, target model.Snapshot) (string, error)
 	rollbackCall int
 
+	localID    string
+	localIDErr error
+
 	recoverAction docker.RecoverAction
 	recoverErr    error
 	recovered     []string
+}
+
+func (f *fakeDocker) ImageID(context.Context, string) (string, error) {
+	return f.localID, f.localIDErr
 }
 
 func (f *fakeDocker) RecoverBackup(_ context.Context, _ *model.Container, name string, _ docker.RecreateOptions) (docker.RecoverAction, error) {

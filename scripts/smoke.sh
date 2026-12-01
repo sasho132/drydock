@@ -9,7 +9,8 @@
 #   2. updates to a changed image and keeps the container running,
 #   3. rolls back when the new image cannot start,
 #   4. restores the previous version on a manual rollback,
-#   5. continues following the original tag after a rollback.
+#   5. leaves failed and rolled-back images alone until forced,
+#   6. continues following the original tag after a rollback.
 #
 # Usage: ./scripts/smoke.sh
 set -euo pipefail
@@ -126,6 +127,11 @@ assert_image "$ALPINE_ID"
 [[ "$(running)" == "running" ]] || die "container was not restored"
 ok "container restored and running"
 
+log "the image that failed must not be retried"
+JSON="$("$BINARY" update --config "$WORK/config.yaml" --only "$APP_NAME" --json 2>/dev/null)" || true
+assert_status "$JSON" "pending"
+assert_image "$ALPINE_ID"
+
 log "manual rollback to the previous version"
 JSON="$("$BINARY" rollback "$APP_NAME" --config "$WORK/config.yaml" --json 2>/dev/null)" || true
 printf '%s' "$JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert not d.get("error"), d.get("error")'
@@ -133,9 +139,14 @@ assert_image "$BUSYBOX_ID"
 [[ "$(running)" == "running" ]] || die "container is not running after rollback"
 ok "container is running"
 
-log "the restored container must still follow its original tag"
+log "the image that was rolled back must not come back by itself"
 push_as_app alpine:3.20
 JSON="$("$BINARY" update --config "$WORK/config.yaml" --only "$APP_NAME" --json 2>/dev/null)" || true
+assert_status "$JSON" "pending"
+assert_image "$BUSYBOX_ID"
+
+log "the restored container must still follow its original tag"
+JSON="$("$BINARY" update --config "$WORK/config.yaml" --only "$APP_NAME" --force --json 2>/dev/null)" || true
 assert_status "$JSON" "updated"
 assert_image "$ALPINE_ID"
 
