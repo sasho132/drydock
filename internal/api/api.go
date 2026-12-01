@@ -4,6 +4,8 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,13 +42,17 @@ type Server struct {
 	engine  Service
 	metrics *metrics.Registry
 	token   string
+	// uiAuth is true when a dashboard password is configured.
+	uiAuth  bool
+	ui      *ui.Server // nil when the dashboard is not served
 	log     *slog.Logger
 	mux     *http.ServeMux
 	started time.Time
 }
 
-// New builds a server. cfg.API.Token, when non-empty, is required on mutating
-// API routes. The embedded dashboard is mounted at "/" when enabled.
+// New builds a server. Mutating API routes require cfg.API.Token and are
+// disabled without one; see readable for the rest. The embedded dashboard is
+// mounted at "/" when enabled.
 func New(eng Service, cfg *config.Config, log *slog.Logger) *Server {
 	if log == nil {
 		log = slog.Default()
@@ -55,6 +61,7 @@ func New(eng Service, cfg *config.Config, log *slog.Logger) *Server {
 		engine:  eng,
 		metrics: eng.Metrics(),
 		token:   cfg.API.Token,
+		uiAuth:  cfg.API.UI.AuthEnabled(),
 		log:     log,
 		mux:     http.NewServeMux(),
 		started: time.Now(),
@@ -65,7 +72,8 @@ func New(eng Service, cfg *config.Config, log *slog.Logger) *Server {
 		// The dashboard needs the job API. Production always satisfies this;
 		// lightweight test doubles may not, so fail soft rather than panicking.
 		if uiSvc, ok := eng.(ui.Service); ok {
-			s.mux.Handle("/", ui.New(uiSvc, cfg, log).Handler())
+			s.ui = ui.New(uiSvc, cfg, log)
+			s.mux.Handle("/", s.ui.Handler())
 		} else {
 			log.Warn("dashboard enabled but the engine does not provide the UI service")
 		}
@@ -96,25 +104,25 @@ func (s *Server) routes() {
 		s.metrics.WritePrometheus(w)
 	})
 
-	s.mux.HandleFunc("GET /v1/version", func(w http.ResponseWriter, r *http.Request) {
+	s.mux.HandleFunc("GET /v1/version", s.readable(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{
 			"version": version.Version,
 			"commit":  version.Commit,
 			"build":   version.Date,
 			"uptime":  time.Since(s.started).Round(time.Second).String(),
 		})
-	})
+	}))
 
-	s.mux.HandleFunc("GET /v1/containers", func(w http.ResponseWriter, r *http.Request) {
+	s.mux.HandleFunc("GET /v1/containers", s.readable(func(w http.ResponseWriter, r *http.Request) {
 		views, err := s.engine.Containers(r.Context())
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"containers": views})
-	})
+	}))
 
-	s.mux.HandleFunc("GET /v1/history", func(w http.ResponseWriter, r *http.Request) {
+	s.mux.HandleFunc("GET /v1/history", s.readable(func(w http.ResponseWriter, r *http.Request) {
 		limit := 50
 		if v := r.URL.Query().Get("limit"); v != "" {
 			if _, err := fmt.Sscanf(v, "%d", &limit); err != nil {
@@ -122,12 +130,12 @@ func (s *Server) routes() {
 				return
 			}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"history": s.engine.History(limit)})
-	})
+		writeJSON(w, http.StatusOK, map[string]any{"history": withoutSnapshots(s.engine.History(limit))})
+	}))
 
-	s.mux.HandleFunc("GET /v1/pending", func(w http.ResponseWriter, r *http.Request) {
+	s.mux.HandleFunc("GET /v1/pending", s.readable(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"pending": s.engine.Pending()})
-	})
+	}))
 
 	s.mux.HandleFunc("POST /v1/jobs", s.authorized(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
@@ -166,18 +174,18 @@ func (s *Server) routes() {
 		writeJSON(w, http.StatusAccepted, job)
 	}))
 
-	s.mux.HandleFunc("GET /v1/jobs", func(w http.ResponseWriter, r *http.Request) {
+	s.mux.HandleFunc("GET /v1/jobs", s.readable(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"jobs": s.engine.Jobs(50)})
-	})
+	}))
 
-	s.mux.HandleFunc("GET /v1/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
+	s.mux.HandleFunc("GET /v1/jobs/{id}", s.readable(func(w http.ResponseWriter, r *http.Request) {
 		job, ok := s.engine.Job(r.PathValue("id"))
 		if !ok {
 			writeError(w, http.StatusNotFound, "job not found")
 			return
 		}
 		writeJSON(w, http.StatusOK, job)
-	})
+	}))
 
 	s.mux.HandleFunc("POST /v1/check", s.authorized(func(w http.ResponseWriter, r *http.Request) {
 		report, err := s.engine.Run(r.Context(), engine.Options{CheckOnly: true, Only: queryOnly(r)})
@@ -233,18 +241,65 @@ func (s *Server) routes() {
 	}))
 }
 
+// authorized guards routes that change something. They always need the bearer
+// token: without one configured, anything that can reach the port, including a
+// page in the operator's browser, could trigger updates.
 func (s *Server) authorized(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.token != "" {
-			auth := r.Header.Get("Authorization")
-			tok, ok := strings.CutPrefix(auth, "Bearer ")
-			if !ok || tok != s.token {
-				writeError(w, http.StatusUnauthorized, "invalid or missing bearer token")
-				return
-			}
+		if s.token == "" {
+			writeError(w, http.StatusForbidden, "this endpoint is disabled until api.token (DRYDOCK_API_TOKEN) is set")
+			return
+		}
+		if !s.validToken(r) {
+			unauthorized(w)
+			return
 		}
 		next(w, r)
 	}
+}
+
+// readable guards routes that only report state. They are open when the
+// operator configured neither a token nor a dashboard password; otherwise they
+// need the token or a signed-in dashboard session.
+func (s *Server) readable(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		open := s.token == "" && !s.uiAuth
+		if !open && !s.validToken(r) && !s.signedIn(r) {
+			unauthorized(w)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) validToken(r *http.Request) bool {
+	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || s.token == "" {
+		return false
+	}
+	// Hash first so the comparison does not depend on the length either.
+	got, want := sha256.Sum256([]byte(tok)), sha256.Sum256([]byte(s.token))
+	return subtle.ConstantTimeCompare(got[:], want[:]) == 1
+}
+
+func (s *Server) signedIn(r *http.Request) bool {
+	return s.uiAuth && s.ui != nil && s.ui.SignedIn(r)
+}
+
+func unauthorized(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	writeError(w, http.StatusUnauthorized, "invalid or missing bearer token")
+}
+
+// withoutSnapshots drops the recorded container configuration. It includes
+// environment variables, which routinely hold credentials.
+func withoutSnapshots(entries []state.Entry) []state.Entry {
+	out := make([]state.Entry, len(entries))
+	for i, e := range entries {
+		e.Snapshot = nil
+		out[i] = e
+	}
+	return out
 }
 
 func (s *Server) logRequests(next http.Handler) http.Handler {
