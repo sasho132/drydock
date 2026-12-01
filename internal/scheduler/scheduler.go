@@ -101,6 +101,9 @@ func (s *Scheduler) Run(ctx context.Context) error {
 
 		policies, _, err := s.engine.Managed(ctx)
 		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
 			s.log.Error("could not list containers; retrying", "error", err)
 			if !sleep(ctx, 30*time.Second) {
 				return nil
@@ -108,7 +111,7 @@ func (s *Scheduler) Run(ctx context.Context) error {
 			continue
 		}
 
-		policies = filterOnly(policies, s.Only)
+		policies, _ = policy.Filter(policies, s.Only)
 
 		now := time.Now()
 		seen := make(map[string]bool, len(policies))
@@ -195,26 +198,4 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	case <-t.C:
 		return true
 	}
-}
-
-// filterOnly keeps policies whose name or ID matches one of the filters.
-func filterOnly(policies []policy.Policy, only []string) []policy.Policy {
-	if len(only) == 0 {
-		return policies
-	}
-	out := policies[:0]
-	for _, p := range policies {
-		name, id := p.Container.Name(), p.Container.ID()
-		for _, want := range only {
-			want = strings.TrimSpace(want)
-			if want == "" {
-				continue
-			}
-			if want == name || want == id || strings.HasPrefix(name, want) || strings.HasPrefix(id, want) {
-				out = append(out, p)
-				break
-			}
-		}
-	}
-	return out
 }

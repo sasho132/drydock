@@ -35,6 +35,9 @@ const (
 // jobs keeps the UI predictable and avoids a pile-up of overlapping requests.
 var ErrJobBusy = errors.New("another run is already in progress")
 
+// ErrShuttingDown is returned when a job is started during shutdown.
+var ErrShuttingDown = errors.New("drydock is shutting down")
+
 // Job is a snapshot of a background run. It is safe to serialise.
 type Job struct {
 	ID         string     `json:"id"`
@@ -75,6 +78,10 @@ func (e *Engine) StartJob(kind JobKind, opts Options, container string) (Job, er
 	}
 
 	e.jobsMu.Lock()
+	if e.closing {
+		e.jobsMu.Unlock()
+		return Job{}, ErrShuttingDown
+	}
 	e.initJobsLocked()
 	if e.activeJobLocked() != nil {
 		e.jobsMu.Unlock()
@@ -92,6 +99,7 @@ func (e *Engine) StartJob(kind JobKind, opts Options, container string) (Job, er
 	e.jobOrder = append(e.jobOrder, job.ID)
 	snapshot := *job
 	e.pruneJobsLocked(100)
+	e.jobWG.Add(1)
 	e.jobsMu.Unlock()
 
 	go e.runJob(job.ID, kind, opts, container)
@@ -99,9 +107,10 @@ func (e *Engine) StartJob(kind JobKind, opts Options, container string) (Job, er
 }
 
 func (e *Engine) runJob(id string, kind JobKind, opts Options, container string) {
+	defer e.jobWG.Done()
 	e.updateJob(id, func(j *Job) { j.Status = JobRunning })
 
-	ctx := context.Background()
+	ctx := e.jobCtx
 	var (
 		report  *Report
 		outcome *Outcome
@@ -132,6 +141,31 @@ func (e *Engine) runJob(id string, kind JobKind, opts Options, container string)
 		}
 		j.Status = JobSucceeded
 	})
+}
+
+// Shutdown cancels background jobs and waits until no update is in flight. An
+// update that has already stopped a container restores it first. It returns
+// ctx's error if that takes too long.
+func (e *Engine) Shutdown(ctx context.Context) error {
+	e.jobsMu.Lock()
+	e.closing = true
+	e.jobsMu.Unlock()
+	e.cancelJobs()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.jobWG.Wait()
+		// Synchronous API runs are not jobs, but they hold the run lock.
+		e.runMu.Lock()
+		defer e.runMu.Unlock()
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Job returns a copy of a job by ID.

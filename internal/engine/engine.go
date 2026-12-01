@@ -32,6 +32,7 @@ type Docker interface {
 	Rollback(ctx context.Context, current *model.Container, target model.Snapshot, health docker.HealthOptions) (string, error)
 	RemoveImage(ctx context.Context, id string) error
 	HasImage(ctx context.Context, id string) bool
+	RecoverBackup(ctx context.Context, backup *model.Container, name string, opts docker.RecreateOptions) (docker.RecoverAction, error)
 }
 
 // Resolver resolves remote image digests. Implemented by *registry.Client.
@@ -48,7 +49,8 @@ type Options struct {
 	DryRun bool
 	// Force applies updates that would otherwise require approval.
 	Force bool
-	// Only restricts the run to the named containers (name, prefix, or ID).
+	// Only restricts the run to the named containers (exact name, ID, or
+	// an ID prefix of at least 12 characters).
 	Only []string
 }
 
@@ -102,6 +104,12 @@ type Engine struct {
 	jobsMu   sync.Mutex
 	jobs     map[string]*Job
 	jobOrder []string
+	closing  bool
+
+	// jobCtx is cancelled by Shutdown; jobWG tracks running jobs.
+	jobCtx     context.Context
+	cancelJobs context.CancelFunc
+	jobWG      sync.WaitGroup
 }
 
 // New wires an engine together.
@@ -112,7 +120,11 @@ func New(cfg *config.Config, d Docker, r Resolver, st *state.Store, n *notify.Di
 	if m == nil {
 		m = metrics.New()
 	}
-	return &Engine{cfg: cfg, docker: d, resolver: r, store: st, notify: n, metrics: m, log: log}
+	jobCtx, cancelJobs := context.WithCancel(context.Background())
+	return &Engine{
+		cfg: cfg, docker: d, resolver: r, store: st, notify: n, metrics: m, log: log,
+		jobCtx: jobCtx, cancelJobs: cancelJobs,
+	}
 }
 
 // Run performs one complete cycle.
@@ -126,7 +138,10 @@ func (e *Engine) Run(ctx context.Context, opts Options) (*Report, error) {
 	}
 
 	policies, skipped := policy.Select(containers, e.cfg)
-	policies = filterOnly(policies, opts.Only)
+	policies, unmatched := policy.Filter(policies, opts.Only)
+	for _, name := range unmatched {
+		e.log.Warn("no managed container matches this name or ID", "only", name)
+	}
 	e.metrics.SetContainers(len(policies))
 	e.metrics.SetPending(len(e.store.Pending()))
 
@@ -414,7 +429,7 @@ func (e *Engine) Rollback(ctx context.Context, name string) (Outcome, error) {
 	}
 	var current *model.Container
 	for _, c := range containers {
-		if c.Name() == name || c.ID() == name || strings.HasPrefix(c.ID(), name) {
+		if c.Name() == name {
 			current = c
 			break
 		}
@@ -607,37 +622,11 @@ func (e *Engine) notifyReport(ctx context.Context, r *Report) {
 			RolledBack: o.RolledBack,
 		})
 	}
-	nctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	// A run cut short by shutdown is exactly the one worth reporting, so the
+	// notification outlives ctx.
+	nctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	e.notify.Send(nctx, nr)
-}
-
-func filterOnly(policies []policy.Policy, only []string) []policy.Policy {
-	if len(only) == 0 {
-		return policies
-	}
-	want := make(map[string]bool, len(only))
-	for _, o := range only {
-		want[strings.TrimSpace(o)] = true
-	}
-	out := policies[:0]
-	for _, p := range policies {
-		name := p.Container.Name()
-		id := p.Container.ID()
-		if want[name] || want[id] || hasPrefixIn(want, id) || hasPrefixIn(want, name) {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-func hasPrefixIn(want map[string]bool, s string) bool {
-	for w := range want {
-		if w != "" && strings.HasPrefix(s, w) {
-			return true
-		}
-	}
-	return false
 }
 
 // digestsMatch compares local repo digests against the remote index digest and

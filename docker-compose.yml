@@ -15,6 +15,8 @@ services:
 
     container_name: drydock
     restart: unless-stopped
+    # Time to finish or undo an update that is in flight when Drydock stops.
+    stop_grace_period: 2m
 
     labels:
       # Never try to update the updater. Drydock also detects its own container

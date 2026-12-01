@@ -56,6 +56,7 @@ docker build -t drydock .
 docker run -d \
   --name drydock \
   --restart unless-stopped \
+  --stop-timeout 120 \
   --group-add 0 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v drydock-data:/var/lib/drydock \
@@ -259,7 +260,8 @@ For each container whose image digest changed:
    image. Fields that merely mirrored the old image's defaults are dropped so
    the new image's defaults take effect; genuine user overrides are preserved.
 6. **Start** it and **verify**:
-   - Docker healthcheck → wait for `healthy`;
+   - Docker healthcheck → wait for `healthy` (the timeout is extended when it
+     is too short for the first probe to finish);
    - otherwise `drydock.health-port` / `health-url` → TCP/HTTP probe;
    - otherwise stay `running` for the settle window without restarting.
 7. **On success**: remove the old container, record history, optionally prune
@@ -278,6 +280,17 @@ For each container whose image digest changed:
   future updates keep following the tag.
 - **Dependency order is respected.** Dependencies are updated first, and
   containers are stopped in reverse order.
+- **Interruptions are safe.** Stopping Drydock, hitting `--timeout`, or
+  disconnecting from the API mid-update restores the previous container. If
+  Drydock itself is killed, the next `drydock run` finds the parked container
+  and finishes or undoes the update. (Exceptions: `--rm` containers, and a kill
+  while the old container is still stopping; see
+  [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).) Give it time to wind down:
+  Compose sets `stop_grace_period: 2m`; with `docker run` use
+  `--stop-timeout 120`.
+- **Volumes follow the container.** Anonymous volumes are re-attached by name,
+  including on rollback, so data is not left behind. (`--rm` containers are
+  the exception: Docker deletes their anonymous volumes.)
 - **No overlapping runs.** The API, scheduler, and manual commands share one
   lock; a container is never updated twice concurrently.
 - **State is written atomically** with mode `0600` (it contains env vars).
@@ -700,7 +713,8 @@ make dev                       # debug logs, loopback dashboard, monitor-only
 make dev ONLY=drydock-dev      # restrict to one container
 ```
 
-`--only` accepts a container name, ID, or prefix and can be repeated.
+`--only` accepts an exact container name or an ID (12 or more characters) and
+can be repeated.
 `--monitor-only` records pending updates instead of applying them.
 `DRYDOCK_STATE_FILE` keeps development history out of your real
 `~/.local/state/drydock` file; `./drydock-state.json` is git-ignored.
