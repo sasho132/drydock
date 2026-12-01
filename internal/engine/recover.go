@@ -16,11 +16,14 @@ import (
 // nothing running in its place. It is meant to run once at startup, before
 // the first cycle.
 func (e *Engine) Recover(ctx context.Context, only []string) error {
-	e.runMu.Lock()
-	defer e.runMu.Unlock()
 	if e.cfg.DryRun {
 		return nil
 	}
+	unlock, err := e.lockRun(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	started := time.Now()
 	containers, err := e.docker.List(ctx)
 	if err != nil {

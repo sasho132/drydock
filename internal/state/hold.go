@@ -38,6 +38,9 @@ func (h Hold) covers(digests []string, imageID string) bool {
 func (s *Store) AddHold(container string, h Hold) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.refreshLocked(); err != nil {
+		return err
+	}
 	if h.At.IsZero() {
 		h.At = time.Now().UTC()
 	}
@@ -58,6 +61,7 @@ func (s *Store) AddHold(container string, h Hold) error {
 func (s *Store) Held(container string, digests []string, imageID string) (Hold, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = s.refreshLocked() // on error, answer from memory
 	for _, h := range s.data.Held[container] {
 		if h.covers(digests, imageID) {
 			return h, true
@@ -71,6 +75,9 @@ func (s *Store) Held(container string, digests []string, imageID string) (Hold, 
 func (s *Store) ReleaseHold(container string, digests []string, imageID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.refreshLocked(); err != nil {
+		return err
+	}
 	if !s.releaseLocked(container, digests, imageID) {
 		return nil
 	}

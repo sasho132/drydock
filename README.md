@@ -301,8 +301,12 @@ For each container whose image digest changed:
 - **Volumes follow the container.** Anonymous volumes are re-attached by name,
   including on rollback, so data is not left behind. (`--rm` containers are
   the exception: Docker deletes their anonymous volumes.)
-- **No overlapping runs.** The API, scheduler, and manual commands share one
-  lock; a container is never updated twice concurrently.
+- **No overlapping runs.** The API, scheduler, and manual commands take one
+  lock, also across processes: `docker exec drydock /drydock update` waits for
+  the daemon's cycle to finish, and the other way round. The lock is a file next
+  to the state file (`state.json.lock`), so it only covers processes that share
+  a state file, and needs Linux, macOS, or BSD. Without file locking Drydock
+  logs a warning and continues.
 - **State is written atomically** with mode `0600` (it contains env vars).
 - **Drydock never updates itself.** Its Compose service carries
   `drydock.enable=false`, and containers are also matched against Drydock's own
@@ -720,7 +724,7 @@ go run . update --only drydock-dev
 
 # clean up
 docker rm -f drydock-dev
-rm -f drydock-state.json
+rm -f drydock-state.json drydock-state.json.lock
 ```
 
 Or use the Make target, which monitors everything without changing anything:
