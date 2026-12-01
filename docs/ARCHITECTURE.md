@@ -96,9 +96,14 @@ containers are left alone, as are backups made by older releases and all but
 the newest backup of a container. Recovery takes the run lock, so it
 waits for a one-shot `drydock update` that is still in progress.
 
-Known gap: a kill after the stop is requested but before the rename leaves the
-container stopped under its own name, which cannot be told apart from one
-stopped on purpose. It has to be started by hand.
+A kill after the stop is requested but before the rename leaves the container
+stopped under its own name. To tell that apart from a container stopped on
+purpose, the engine records the container ID, time, and stop timeout before
+each stop and removes the record afterwards. At startup a container with a
+leftover record is started again only if it still has the same ID and name and
+exited within the recorded window. This ignores the container's policy: what an
+instance stopped, it starts again. Docker completes a stop even when the client
+is gone, so recovery first waits for an open window to close.
 
 ## Config sanitisation
 

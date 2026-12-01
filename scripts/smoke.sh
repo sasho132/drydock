@@ -10,7 +10,9 @@
 #   3. rolls back when the new image cannot start,
 #   4. restores the previous version on a manual rollback,
 #   5. leaves failed and rolled-back images alone until forced,
-#   6. continues following the original tag after a rollback.
+#   6. continues following the original tag after a rollback,
+#   7. keeps anonymous volumes through updates and rollbacks,
+#   8. recovers a container when drydock is killed while stopping it.
 #
 # Usage: ./scripts/smoke.sh
 set -euo pipefail
@@ -27,8 +29,14 @@ log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m  ✓\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31m  ✗ %s\033[0m\n' "$*" >&2; exit 1; }
 
+DAEMON_PID=""
+VOLUME=""
+
 cleanup() {
+  if [[ -n "$DAEMON_PID" ]]; then kill -9 "$DAEMON_PID" >/dev/null 2>&1 || true; fi
   docker rm -f "$APP_NAME" "$REG_NAME" >/dev/null 2>&1 || true
+  # Only the volume Docker created for the test container.
+  if [[ -n "$VOLUME" ]]; then docker volume rm "$VOLUME" >/dev/null 2>&1 || true; fi
   docker rmi "$REG/smoke/app:latest" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
@@ -43,6 +51,7 @@ outcome_status() {
 }
 
 image_of() { docker inspect -f '{{.Image}}' "$APP_NAME"; }
+volume_of() { docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$APP_NAME"; }
 running()  { docker inspect -f '{{.State.Status}}' "$APP_NAME"; }
 
 assert_status() {
@@ -57,6 +66,12 @@ assert_image() {
   got="$(image_of)"
   [[ "$got" == "$want" ]] || die "expected image $want, got $got"
   ok "running image $want"
+}
+
+assert_volume() {
+  [[ "$(volume_of)" == "$VOLUME" ]] || die "anonymous volume was not carried over"
+  [[ "$(docker exec "$APP_NAME" cat /data/file)" == "precious" ]] || die "volume data is gone"
+  ok "anonymous volume kept"
 }
 
 log "starting private registry on $REG"
@@ -86,7 +101,9 @@ log "pushing the initial image and starting the container"
 push_as_app busybox:1.36
 docker rmi "$REG/smoke/app:latest" >/dev/null 2>&1 || true
 docker pull -q "$REG/smoke/app:latest" >/dev/null
-docker run -d --name "$APP_NAME" "$REG/smoke/app:latest" sleep 3600 >/dev/null
+docker run -d --name "$APP_NAME" -v /data "$REG/smoke/app:latest" sleep 3600 >/dev/null
+VOLUME="$(volume_of)"
+docker exec "$APP_NAME" sh -c 'echo precious > /data/file'
 BUSYBOX_ID="$(image_of)"
 ok "container running $(printf '%s' "$BUSYBOX_ID" | cut -c1-19)"
 
@@ -149,5 +166,35 @@ log "the restored container must still follow its original tag"
 JSON="$("$BINARY" update --config "$WORK/config.yaml" --only "$APP_NAME" --force --json 2>/dev/null)" || true
 assert_status "$JSON" "updated"
 assert_image "$ALPINE_ID"
+
+assert_volume
+
+log "a kill while the container is stopping must not leave it down"
+push_as_app busybox:1.36
+# sleep ignores SIGTERM as PID 1, so the stop takes the full stop_timeout.
+"$BINARY" update --config "$WORK/config.yaml" --only "$APP_NAME" >/dev/null 2>&1 &
+DAEMON_PID=$!
+for _ in $(seq 1 200); do
+  if grep -q '"stopping"' "$WORK/state.json" 2>/dev/null; then break; fi
+  sleep 0.1
+done
+grep -q '"stopping"' "$WORK/state.json" || die "the stop was not recorded"
+kill -9 "$DAEMON_PID"
+wait "$DAEMON_PID" 2>/dev/null || true
+ok "drydock killed"
+"$BINARY" run --config "$WORK/config.yaml" --only "$APP_NAME" --initial-run=false >/dev/null 2>&1 &
+DAEMON_PID=$!
+for _ in $(seq 1 60); do
+  if ! grep -q '"stopping"' "$WORK/state.json"; then break; fi
+  sleep 0.5
+done
+grep -q '"stopping"' "$WORK/state.json" && die "recovery did not finish"
+kill "$DAEMON_PID"
+wait "$DAEMON_PID" || die "daemon did not shut down cleanly"
+DAEMON_PID=""
+grep -q 'container started again' "$WORK/state.json" || die "the container was not started by recovery"
+[[ "$(running)" == "running" ]] || die "container is not running after recovery"
+assert_image "$ALPINE_ID"
+assert_volume
 
 printf '\n\033[1;32mSMOKE TEST PASSED\033[0m\n'

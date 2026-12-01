@@ -36,6 +36,9 @@ type fakeDocker struct {
 	localID    string
 	localIDErr error
 
+	started  []string
+	startErr error
+
 	recoverAction docker.RecoverAction
 	recoverErr    error
 	recovered     []string
@@ -43,6 +46,11 @@ type fakeDocker struct {
 
 func (f *fakeDocker) ImageID(context.Context, string) (string, error) {
 	return f.localID, f.localIDErr
+}
+
+func (f *fakeDocker) Start(_ context.Context, id string) error {
+	f.started = append(f.started, id)
+	return f.startErr
 }
 
 func (f *fakeDocker) RecoverBackup(_ context.Context, _ *model.Container, name string, _ docker.RecreateOptions) (docker.RecoverAction, error) {

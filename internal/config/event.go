@@ -8,7 +8,8 @@ type Event string
 const (
 	// EventSuccess is a run in which nothing failed or was rolled back.
 	EventSuccess Event = "success"
-	// EventFailure is a run in which something failed or was rolled back.
+	// EventFailure is a run in which something failed or was rolled back, other
+	// than by an operator.
 	EventFailure Event = "failure"
 	// EventUpdate is a run that updated at least one container.
 	EventUpdate Event = "update"

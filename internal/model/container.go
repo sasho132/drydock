@@ -111,6 +111,18 @@ func (c *Container) Created() time.Time {
 	return t
 }
 
+// FinishedAt returns when the container last exited, or the zero value.
+func (c *Container) FinishedAt() time.Time {
+	if c.Inspect.State == nil {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339Nano, c.Inspect.State.FinishedAt)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
 // AutoRemove reports whether the container is configured with --rm.
 func (c *Container) AutoRemove() bool {
 	return c.Inspect.HostConfig != nil && c.Inspect.HostConfig.AutoRemove

@@ -287,10 +287,10 @@ For each container whose image digest changed:
   restarted because of it.
 - **Interruptions are safe.** Stopping Drydock, hitting `--timeout`, or
   disconnecting from the API mid-update restores the previous container. If
-  Drydock itself is killed, the next `drydock run` finds the parked container
-  and finishes or undoes the update. (Exceptions: `--rm` containers, and a kill
-  while the old container is still stopping; see
-  [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).) Give it time to wind down:
+  Drydock itself is killed, the next `drydock run` finishes or undoes the
+  update, or starts the container again if it was only just being stopped.
+  (`--rm` containers leave nothing to recover.) An update does not start when
+  the state file cannot be written. Give it time to wind down:
   Compose sets `stop_grace_period: 2m`; with `docker run` use
   `--stop-timeout 120`.
 - **Volumes follow the container.** Anonymous volumes are re-attached by name,
@@ -380,10 +380,10 @@ Notification `events` decide which runs are reported; without any, every run is:
 
 | Event | Sent when the run |
 |---|---|
-| `success` | had no failure and no rollback |
-| `failure` | had a failure or a rollback |
+| `success` | had no failure and no automatic rollback |
+| `failure` | had a failure or an automatic rollback |
 | `update` | updated at least one container |
-| `rollback` | rolled back at least one container |
+| `rollback` | rolled back at least one container, automatically or on request |
 
 See [`docs/config.example.yaml`](docs/config.example.yaml) for the full file.
 
