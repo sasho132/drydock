@@ -32,6 +32,14 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
 # nonroot user, with no shell or package manager.
 FROM gcr.io/distroless/static-debian12:nonroot
 
+# GitHub links the published package to this repository through the source
+# label, and shows the description and licence on the package page. make
+# release adds the same values as index annotations, which is where GitHub
+# reads them for a multi-platform image; keep the two in step.
+LABEL org.opencontainers.image.source="https://github.com/sasho132/drydock" \
+      org.opencontainers.image.description="Docker auto-updater that verifies each update and rolls back the ones that fail." \
+      org.opencontainers.image.licenses="MIT"
+
 COPY --from=build /out/drydock /drydock
 
 # Create the state directory owned by the runtime user. A fresh named volume
