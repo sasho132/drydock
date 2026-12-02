@@ -728,7 +728,8 @@ gh auth token | docker login ghcr.io -u <your-user> --password-stdin
 Then tag the commit, push the tag, and run `make release`. It builds the image
 for `linux/amd64` and `linux/arm64` with the version, commit, and date built
 in, and pushes `ghcr.io/sasho132/drydock:<tag>` and `:latest`. If the commit has
-several tags, it uses the highest.
+several tags, it uses the highest. It refuses to run while your branch is
+behind GitHub, so pull before you tag.
 
 ```bash
 git tag v1.2.3 && git push origin v1.2.3

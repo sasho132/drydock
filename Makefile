@@ -72,8 +72,17 @@ docker: ## Build the container image (DOCKER_PLATFORM=linux/amd64 DOCKER_NETWORK
 	  --build-arg DATE=$(DATE) \
 	  -t drydock:$(VERSION) -t drydock:latest .
 
-release: ## Build and push a multi-platform image for the tagged commit, using its highest tag (IMAGE, PLATFORMS, PUSH, LATEST)
-	@tag=$$(git tag --points-at HEAD --sort=-version:refname | head -n 1); \
+release: ## Build and push a multi-platform image of the tagged commit; refuses a branch behind its upstream (IMAGE, PLATFORMS, PUSH, LATEST)
+	@branch=$$(git symbolic-ref --quiet --short HEAD || true); \
+	upstream=$$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true); \
+	if [ -n "$$branch" ] && [ -n "$$upstream" ]; then \
+	  git fetch --quiet "$${upstream%%/*}" || { echo "release: could not fetch $$upstream to check that $$branch is current"; exit 1; }; \
+	  behind=$$(git rev-list --count "HEAD..$$upstream"); \
+	  if [ "$$behind" -gt 0 ]; then \
+	    echo "release: $$branch is $$behind commit(s) behind $$upstream; run git pull and tag the new tip"; \
+	    echo "         (a tag already pushed for this commit stays as it is; use the next version)"; exit 1; fi; \
+	fi; \
+	tag=$$(git tag --points-at HEAD --sort=-version:refname | head -n 1); \
 	if [ -z "$$tag" ]; then echo "release: HEAD has no tag; tag it first, e.g. git tag v1.2.3"; exit 1; fi; \
 	if [ -n "$$(git status --porcelain)" ]; then echo "release: commit or stash your changes first"; exit 1; fi; \
 	if [ "$(PUSH)" = true ] && ! git ls-remote --exit-code --tags origin "refs/tags/$$tag" >/dev/null; then \
