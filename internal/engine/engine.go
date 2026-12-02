@@ -42,7 +42,7 @@ type Docker interface {
 
 // Resolver resolves remote image digests. Implemented by *registry.Client.
 type Resolver interface {
-	Resolve(ctx context.Context, ref string, p registry.Platform) (registry.Result, error)
+	Resolve(ctx context.Context, ref string, p registry.Platform, known ...string) (registry.Result, error)
 	Tags(ctx context.Context, ref string) ([]string, error)
 	DockerAuth(ref string) string
 }
@@ -539,7 +539,7 @@ func (e *Engine) candidate(ctx context.Context, p policy.Policy) (cand candidate
 			return newer, false, err
 		}
 	}
-	remote, err := e.resolver.Resolve(ctx, c.ImageRef(), platform)
+	remote, err := e.resolver.Resolve(ctx, c.ImageRef(), platform, c.LocalDigests()...)
 	if err != nil {
 		return candidate{}, false, fmt.Errorf("registry check: %w", err)
 	}

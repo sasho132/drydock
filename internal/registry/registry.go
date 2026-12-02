@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -142,7 +143,13 @@ func New(cfg config.RegistryConfig, log *slog.Logger) *Client {
 
 // Resolve fetches the current digest for imageRef. When the reference is
 // already digest-pinned it is returned as-is without contacting the network.
-func (c *Client) Resolve(ctx context.Context, imageRef string, p Platform) (Result, error) {
+//
+// known lists digests the caller already has for the image, such as its local
+// RepoDigests. If the registry's digest for the tag is one of them, a HEAD
+// request settles the check. Docker Hub does not count HEAD requests toward
+// its pull rate limit, so an unchanged image costs nothing there. Otherwise
+// the manifest is fetched to find the platform's own digest.
+func (c *Client) Resolve(ctx context.Context, imageRef string, p Platform, known ...string) (Result, error) {
 	named, err := reference.ParseNormalizedNamed(imageRef)
 	if err != nil {
 		return Result{}, fmt.Errorf("parse image reference %q: %w", imageRef, err)
@@ -167,6 +174,17 @@ func (c *Client) Resolve(ctx context.Context, imageRef string, p Platform) (Resu
 		scheme = "http"
 	}
 	manifestURL := fmt.Sprintf("%s://%s/v2/%s/manifests/%s", scheme, host, repo, res.Tag)
+
+	if len(known) > 0 {
+		digest, err := c.headDigest(ctx, host, manifestURL, repo)
+		switch {
+		case err != nil && !headUnsupported(err):
+			return Result{}, err
+		case digest != "" && slices.Contains(known, digest):
+			res.Digest, res.PlatformDigest = digest, digest
+			return res, nil
+		}
+	}
 
 	body, mediaType, digest, err := c.getManifest(ctx, host, manifestURL, repo)
 	if err != nil {
@@ -218,6 +236,45 @@ func (c *Client) getManifest(ctx context.Context, host, manifestURL, repo string
 	return body, res.Header.Get("Content-Type"), res.Header.Get("Docker-Content-Digest"), nil
 }
 
+// headDigest asks for the manifest's digest without downloading it. It is
+// empty when the registry does not send one.
+func (c *Client) headDigest(ctx context.Context, host, manifestURL, repo string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, manifestURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", strings.Join(mediaTypes, ", "))
+	req.Header.Set("User-Agent", version.UserAgent())
+	res, err := c.doWithAuth(ctx, req, host, repo)
+	if err != nil {
+		return "", err
+	}
+	res.Body.Close()
+	return res.Header.Get("Docker-Content-Digest"), nil
+}
+
+// headUnsupported reports whether a HEAD request failed only because the
+// registry does not answer HEAD for manifests, so a GET may still work.
+func headUnsupported(err error) bool {
+	var se *statusError
+	if !errors.As(err, &se) {
+		return false
+	}
+	switch se.code {
+	case http.StatusBadRequest, http.StatusMethodNotAllowed, http.StatusNotAcceptable, http.StatusNotImplemented:
+		return true
+	}
+	return false
+}
+
+// statusError is a registry response that no retry will change.
+type statusError struct {
+	code int
+	msg  string
+}
+
+func (e *statusError) Error() string { return e.msg }
+
 // doWithAuth performs req, answering a 401 challenge and retrying transient
 // failures with exponential backoff.
 func (c *Client) doWithAuth(ctx context.Context, req *http.Request, host, repo string) (*http.Response, error) {
@@ -253,7 +310,7 @@ func (c *Client) doWithAuth(ctx context.Context, req *http.Request, host, repo s
 				continue
 			}
 			if !hasCreds {
-				return nil, fmt.Errorf("registry %s denied access to %s (no credentials found; the repository may not exist or may be private)", displayHost(host), repo)
+				return nil, anonymousDenied(host, repo)
 			}
 			return nil, fmt.Errorf("registry %s rejected credentials for %s", displayHost(host), repo)
 		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
@@ -263,9 +320,18 @@ func (c *Client) doWithAuth(ctx context.Context, req *http.Request, host, repo s
 		default:
 			snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 			resp.Body.Close()
-			return nil, fmt.Errorf("registry %s returned %s for %s: %s",
-				host, resp.Status, repo, strings.TrimSpace(string(snippet)))
+			return nil, &statusError{code: resp.StatusCode, msg: fmt.Sprintf("registry %s returned %s for %s: %s",
+				host, resp.Status, repo, strings.TrimSpace(string(snippet)))}
 		}
+	}
+	var re *retryableError
+	if errors.As(lastErr, &re) && re.status == http.StatusTooManyRequests {
+		hint := ""
+		if !c.hasCredentials(host) {
+			hint = "; registry credentials (registry.auths) raise the limit"
+		}
+		return nil, fmt.Errorf("registry %s is limiting requests from this address (429 Too Many Requests, gave up after %d attempts)%s",
+			displayHost(host), c.retries+1, hint)
 	}
 	return nil, fmt.Errorf("registry %s: giving up after %d attempts: %w", host, c.retries+1, lastErr)
 }
@@ -401,6 +467,20 @@ func (c *Client) DockerAuth(imageRef string) string {
 	}
 	b, _ := json.Marshal(ac)
 	return base64.URLEncoding.EncodeToString(b)
+}
+
+// anonymousDenied explains a refusal of a request made without credentials.
+// A registry gives the same answer for a private or missing repository as for
+// one it is limiting, so both are named.
+func anonymousDenied(host, repo string) error {
+	if host == dockerHubAPI {
+		return fmt.Errorf("Docker Hub refused anonymous access to %s: the repository is private or does not exist, "+
+			"or Docker Hub is limiting anonymous requests from this address; "+
+			"a Docker Hub account in registry.auths lifts the limit", repo)
+	}
+	return fmt.Errorf("registry %s refused anonymous access to %s: the repository is private or does not exist, "+
+		"or the registry is limiting anonymous requests from this address; "+
+		"credentials in registry.auths solve both", displayHost(host), repo)
 }
 
 func (c *Client) credentials(host string) Credentials {

@@ -110,11 +110,14 @@ type fakeResolver struct {
 
 	tags    []string
 	tagsErr error
+	// known is what the last Resolve call was told the container has.
+	known []string
 	// resolveFn, when set, answers per reference.
 	resolveFn func(ref string) (registry.Result, error)
 }
 
-func (f *fakeResolver) Resolve(_ context.Context, ref string, _ registry.Platform) (registry.Result, error) {
+func (f *fakeResolver) Resolve(_ context.Context, ref string, _ registry.Platform, known ...string) (registry.Result, error) {
+	f.known = known
 	if f.resolveFn != nil {
 		return f.resolveFn(ref)
 	}
@@ -416,4 +419,13 @@ func repeat(s string, n int) string {
 		out = append(out, s...)
 	}
 	return string(out)
+}
+
+func TestRegistryCheckIsToldTheLocalDigests(t *testing.T) {
+	h := newHarness(t, testContainer("web", "app:latest", "sha256:old", "sha256:aaa", nil))
+	h.resolver.result = registry.Result{Digest: "sha256:aaa"}
+	h.run(t, Options{})
+	if len(h.resolver.known) != 1 || h.resolver.known[0] != "sha256:aaa" {
+		t.Errorf("known = %v", h.resolver.known)
+	}
 }

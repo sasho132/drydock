@@ -27,7 +27,7 @@ type updatingWorld struct {
 	recreated []time.Duration
 }
 
-func (w *updatingWorld) Resolve(context.Context, string, registry.Platform) (registry.Result, error) {
+func (w *updatingWorld) Resolve(context.Context, string, registry.Platform, ...string) (registry.Result, error) {
 	return registry.Result{Digest: "sha256:new"}, nil
 }
 

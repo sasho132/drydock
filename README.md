@@ -281,7 +281,8 @@ package on GitHub is private: make it public in its package settings, or run
 | `manifest unknown` on `docker compose pull` | The tag in `DRYDOCK_IMAGE` does not exist. Check it on the [package page](https://github.com/sasho132/drydock/pkgs/container/drydock), or leave it empty and build with `up -d --build` |
 | `unauthorized` when pulling from `ghcr.io` | The package is private, as a fork's new package is. Make it public, or `docker login ghcr.io` on the server (see [Publishing a release](#publishing-a-release)) |
 | The `drydock` row shows `rejected credentials` | An older build tried to update itself. Update Drydock; the Compose service now carries `drydock.enable: "false"` and self-detection is automatic |
-| `denied access ... may be private` for your own image | Drydock has no registry credentials. See [Private registries](#private-registries) |
+| `refused anonymous access` | Without credentials, a registry refuses private and missing repositories, and Docker Hub also refuses an address that made too many anonymous requests. Check the image name; for a private image or Docker Hub's limit, add credentials (see [Private registries](#private-registries)) |
+| `limiting requests from this address (429 Too Many Requests)` | The registry's rate limit. Docker Hub's limit is much higher with an account in `registry.auths`; checks of unchanged images do not count toward it |
 | Dashboard unreachable from another machine | It is bound to `127.0.0.1`. Set `DRYDOCK_BIND=0.0.0.0` and open the firewall, or use an SSH tunnel |
 | `drydock` shows `unhealthy` | Run `docker inspect -f '{{json .State.Health}}' drydock`. `/readyz` fails when the Docker socket is unreachable; also check that `DRYDOCK_API_ADDR` matches the port the API actually bound |
 | Healthcheck logs `connection refused` | The API is still starting or `DRYDOCK_API_ADDR` points at a port where nothing is listening. Check `docker compose logs drydock` |
@@ -837,6 +838,11 @@ when the daemon is unreachable.
 Drydock asks the registry for the manifest of the container's tag, then compares
 it with the digests Docker recorded when the image was pulled:
 
+- It first asks only for the digest (a `HEAD` request). When that is one the
+  container already has, the image is unchanged and the check is done. Docker
+  Hub does not count these requests toward its pull rate limit, so routine
+  checks of unchanged images cost nothing there. Only a changed image, or a
+  registry that does not answer `HEAD`, costs a full manifest download.
 - For a multi-arch image it selects the manifest matching the container's
   `os/architecture/variant`, and accepts a match against **either** the index
   digest or the platform manifest digest. This avoids false "update available"
