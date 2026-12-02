@@ -54,10 +54,10 @@ you why.
 
 ## Quick start
 
-```bash
-# Build the image (no image is published; see "Using a prebuilt image")
-docker build -t drydock .
+Drydock is published as a multi-platform image (`linux/amd64`,
+`linux/arm64`) at `ghcr.io/sasho132/drydock`:
 
+```bash
 docker run -d \
   --name drydock \
   --restart unless-stopped \
@@ -69,7 +69,7 @@ docker run -d \
   -e DRYDOCK_UI_PASSWORD='choose-a-strong-password' \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v drydock-data:/var/lib/drydock \
-  drydock
+  ghcr.io/sasho132/drydock:latest
 ```
 
 > The image runs as the nonroot user, so it needs the group that owns the
@@ -90,6 +90,11 @@ from the internet, terminate TLS in a reverse proxy and keep the container on
 [Private registries](#private-registries). For a server install, the
 [Compose deployment](#deploy-on-a-server) is the recommended path.
 
+`latest` is the newest release. To control when Drydock itself changes, use a
+version tag such as `ghcr.io/sasho132/drydock:v0.4.4` instead; the
+[package page](https://github.com/sasho132/drydock/pkgs/container/drydock)
+lists them all.
+
 Check what it would do first:
 
 ```bash
@@ -97,7 +102,7 @@ docker run --rm \
   --group-add 0 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v drydock-data:/var/lib/drydock \
-  drydock check --json
+  ghcr.io/sasho132/drydock:latest check --json
 ```
 
 On Linux, replace `--group-add 0` with
@@ -127,23 +132,29 @@ healthcheck, and the dashboard bound to loopback by default.
 Prerequisites: Docker Engine + Compose plugin, Git.
 
 ```bash
-git clone git@github.com:sasho132/drydock.git
+git clone https://github.com/sasho132/drydock.git
 cd drydock
 
 cp .env.example .env
+# Use the published image instead of building on the server
+sed -i "s|^# DRYDOCK_IMAGE=.*|DRYDOCK_IMAGE=ghcr.io/sasho132/drydock:latest|" .env
 # Linux: give the container the group that owns the socket
 sed -i "s|^DOCKER_GID=.*|DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)|" .env
 $EDITOR .env                # set DRYDOCK_UI_PASSWORD
 chmod 600 .env
 
+docker compose pull
+
 # Optional: report what would change, without changing anything
 docker compose run --rm drydock check
 
-# Build and start. In build mode, `docker compose pull` is unnecessary and
-# skips this service when DRYDOCK_IMAGE is not set.
-docker compose up -d --build
+docker compose up -d
 docker compose logs -f drydock
 ```
+
+The clone only provides the Compose file and the `.env` template; nothing is
+built. To build from source instead, leave `DRYDOCK_IMAGE` empty and run
+`docker compose up -d --build`.
 
 The dashboard listens on `127.0.0.1:8080` by default. Reach it through an SSH
 tunnel:
@@ -159,11 +170,17 @@ it is reachable from the internet). Sign in as `admin` with
 
 ### 2. Update Drydock itself
 
+Drydock never updates its own container, so upgrade it deliberately:
+
 ```bash
 cd drydock
-git pull
-docker compose up -d --build
+git pull                    # newest Compose file and .env template
+docker compose pull
+docker compose up -d
 ```
+
+With a version tag in `DRYDOCK_IMAGE`, change it to the new version first. When
+building from source, run `git pull` and `docker compose up -d --build`.
 
 History and rollback snapshots live in the `drydock-data` volume and survive
 rebuilds:
@@ -201,19 +218,20 @@ docker inspect -f '{{json .State.Health}}' drydock  # last probe output
 The healthcheck is informational: Docker does not restart an unhealthy
 container. `restart: unless-stopped` still handles process exits.
 
-### Using a prebuilt image
+### Publishing a release
 
-No image is published automatically. To publish one to the GitHub Container
-Registry (or any other), log in once with a token that can write packages:
+For maintainers, and for forks that publish their own image. Log in to the
+GitHub Container Registry once with a token that can write packages:
 
 ```bash
 gh auth refresh -s write:packages
 gh auth token | docker login ghcr.io -u <your-user> --password-stdin
 ```
 
-Then tag a release, push the tag, and run `make release` on that commit. It
-builds for `linux/amd64` and `linux/arm64` with the version, commit, and date
-stamped in, and pushes `ghcr.io/sasho132/drydock:<tag>` and `:latest`:
+Then tag the commit, push the tag, and run `make release`. It builds for
+`linux/amd64` and `linux/arm64` with the version, commit, and date stamped in,
+and pushes `ghcr.io/sasho132/drydock:<tag>` and `:latest`. When the commit has
+several tags it uses the highest.
 
 ```bash
 git tag v1.2.3 && git push origin v1.2.3
@@ -226,19 +244,9 @@ only builds. Go cross-compiles for each platform natively, so no emulation is
 needed. If `docker buildx` reports that multi-platform builds are not
 supported, create a builder for them once: `docker buildx create --use`.
 
-A new package on GitHub is private. Make it public in the package settings, or
-run `docker login ghcr.io` on the server too. Then switch the image in `.env`
-instead of building on the server:
-
-```bash
-# .env
-DRYDOCK_IMAGE=ghcr.io/sasho132/drydock:v1.2.3
-
-docker compose pull
-docker compose up -d
-```
-
-Pinning a version rather than `latest` keeps upgrades deliberate.
+The image's labels link the package to the repository it was built from. A new
+package on GitHub is private: make it public in its package settings, or run
+`docker login ghcr.io` on every server that pulls it.
 
 ### Troubleshooting
 
@@ -247,7 +255,8 @@ Pinning a version rather than `latest` keeps upgrades deliberate.
 | `permission denied ... docker.sock` | `DOCKER_GID` does not match the socket's group |
 | Dashboard says “read-only” | `DRYDOCK_UI_PASSWORD` is empty |
 | `address already in use` | Change `DRYDOCK_PORT` in `.env` |
-| `manifest unknown` on `docker compose pull` | You are pulling without a published image. Use `up -d --build`, or push an image (see [Using a prebuilt image](#using-a-prebuilt-image)) and set `DRYDOCK_IMAGE` |
+| `manifest unknown` on `docker compose pull` | The tag in `DRYDOCK_IMAGE` does not exist. Check it on the [package page](https://github.com/sasho132/drydock/pkgs/container/drydock), or leave it empty and build with `up -d --build` |
+| `unauthorized` when pulling from `ghcr.io` | The package is private, as a fork's new package is. Make it public, or `docker login ghcr.io` on the server (see [Publishing a release](#publishing-a-release)) |
 | The `drydock` row shows `rejected credentials` | An older build tried to update itself. Update Drydock; the Compose service now carries `drydock.enable: "false"` and self-detection is automatic |
 | `denied access ... may be private` for your own image | Drydock has no registry credentials. See [Private registries](#private-registries) |
 | Dashboard unreachable from another machine | It is bound to `127.0.0.1`. Set `DRYDOCK_BIND=0.0.0.0` and open the firewall, or use an SSH tunnel |
@@ -793,7 +802,7 @@ bound to loopback. With `docker run`, add the same:
 docker run ... \
   --user 65532:65532 --group-add "$(stat -c '%g' /var/run/docker.sock)" \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-  drydock
+  ghcr.io/sasho132/drydock:latest
 ```
 
 Set `DRYDOCK_API_TOKEN` if anything uses the JSON API to change things; without
@@ -816,7 +825,7 @@ sudo usermod -aG docker "$USER"
 ### Build and run from source
 
 ```bash
-git clone git@github.com:sasho132/drydock.git
+git clone https://github.com/sasho132/drydock.git
 cd drydock
 go mod download
 make check        # gofmt check, go vet, unit tests
@@ -896,7 +905,8 @@ To run the same setup as production:
 
 ```bash
 cp .env.example .env
-# set DOCKER_GID (Linux) and DRYDOCK_UI_PASSWORD
+# set DOCKER_GID (Linux) and DRYDOCK_UI_PASSWORD; leave DRYDOCK_IMAGE empty
+# so Compose builds your checkout
 docker compose up -d --build
 docker compose logs -f drydock
 # dashboard: http://127.0.0.1:8080 (or via SSH tunnel)
