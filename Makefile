@@ -72,8 +72,9 @@ docker: ## Build the container image (DOCKER_PLATFORM=linux/amd64 DOCKER_NETWORK
 	  --build-arg DATE=$(DATE) \
 	  -t drydock:$(VERSION) -t drydock:latest .
 
-release: ## Build and push a multi-platform image for the tagged commit (IMAGE, PLATFORMS, PUSH, LATEST)
-	@tag=$$(git describe --tags --exact-match 2>/dev/null) || { echo "release: HEAD has no tag; tag it first, e.g. git tag v1.2.3"; exit 1; }; \
+release: ## Build and push a multi-platform image for the tagged commit, using its highest tag (IMAGE, PLATFORMS, PUSH, LATEST)
+	@tag=$$(git tag --points-at HEAD --sort=-version:refname | head -n 1); \
+	if [ -z "$$tag" ]; then echo "release: HEAD has no tag; tag it first, e.g. git tag v1.2.3"; exit 1; fi; \
 	if [ -n "$$(git status --porcelain)" ]; then echo "release: commit or stash your changes first"; exit 1; fi; \
 	if [ "$(PUSH)" = true ] && ! git ls-remote --exit-code --tags origin "refs/tags/$$tag" >/dev/null; then \
 	  echo "release: push the tag first: git push origin $$tag"; exit 1; fi; \
