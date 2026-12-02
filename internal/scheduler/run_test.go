@@ -48,6 +48,8 @@ func (f *fakeWorld) Resolve(_ context.Context, ref string, _ registry.Platform) 
 
 func (f *fakeWorld) DockerAuth(string) string { return "" }
 
+func (f *fakeWorld) Tags(context.Context, string) ([]string, error) { return nil, nil }
+
 func (f *fakeWorld) add(name, schedule string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

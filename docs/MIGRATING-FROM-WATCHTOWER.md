@@ -20,7 +20,7 @@ New in Drydock: `drydock.schedule`, `drydock.depends-on`,
 `drydock.health-port`, `drydock.health-url`, `drydock.approve`,
 `drydock.priority`, `drydock.rollback`, `drydock.cleanup`,
 `drydock.health-timeout`, `drydock.settle`, `drydock.stop-timeout`,
-`drydock.min-age`, `drydock.window`.
+`drydock.min-age`, `drydock.window`, `drydock.semver`.
 
 The prefix is configurable with `label_prefix` / `DRYDOCK_LABEL_PREFIX`.
 

@@ -78,6 +78,9 @@ type Result struct {
 	PlatformDigest string
 	// Pinned reports whether the reference was digest-pinned.
 	Pinned bool
+	// MissingPlatform reports that the tag is multi-arch but has no image for
+	// the requested platform.
+	MissingPlatform bool
 }
 
 // Credentials are the registry credentials drydock knows about.
@@ -187,6 +190,8 @@ func (c *Client) Resolve(ctx context.Context, imageRef string, p Platform) (Resu
 	}
 	if match := pickPlatform(idx.Manifests, p); match != "" {
 		res.PlatformDigest = match
+	} else if (p.OS != "" || p.Arch != "") && hasPlatforms(idx.Manifests) {
+		res.MissingPlatform = true
 	}
 	return res, nil
 }
@@ -481,6 +486,15 @@ type platformSpec struct {
 	OS           string `json:"os"`
 	Architecture string `json:"architecture"`
 	Variant      string `json:"variant"`
+}
+
+func hasPlatforms(manifests []descriptor) bool {
+	for _, m := range manifests {
+		if m.Platform != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func pickPlatform(manifests []descriptor, p Platform) string {

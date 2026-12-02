@@ -459,6 +459,40 @@ Registry `auths`, notifications, and per-container overrides are config-file
 only. Any `${VAR}` used inside the config file is expanded from the container
 environment, so tokens can be passed with `-e` or Compose `environment`.
 
+### Version tags (semver)
+
+By default a container follows its own tag: `postgres:16.4` gets whatever is
+published as `16.4`. With `drydock.semver` (or `semver` in a per-container
+override) Drydock also moves it to newer version tags:
+
+| `semver` | From `16.4.1` it may move to | From `16.4` |
+|---|---|---|
+| `patch` | `16.4.2`, not `16.5.0` | nowhere (`16.4` already gets patches) |
+| `minor` | `16.5.0`, not `17.0.0` | `16.5`, not `17.0` |
+| `major` | `17.0.0` | `17.0` |
+
+```yaml
+services:
+  db:
+    image: postgres:16.4.1
+    labels:
+      drydock.semver: patch
+```
+
+- Only tags of the same shape count: the same number of parts, the same `v`
+  prefix, and the same suffix. `1.25.3-alpine` only moves to other `-alpine`
+  tags, and `1.2.3` never to `1.3.0-rc1`.
+- Drydock picks the newest allowed tag that has an image for the container's
+  platform. Without one, it follows the current tag as usual.
+- Holds, minimum age, maintenance windows, approvals, and dependencies apply
+  as to any update. A rollback returns to the previous tag, and the tag it
+  rolled back from is held.
+- **The new tag is not written back to your Compose file.** `docker compose
+  up` recreates the container with the tag in the file, which moves it back.
+  Update the file too, or let Drydock manage the container alone.
+- Each check lists the repository's tags, one extra registry request per
+  container. Tag lists are read up to 50 pages.
+
 ### Maintenance windows
 
 `window` (or `DRYDOCK_WINDOW`, the `drydock.window` label, or a per-container
@@ -495,6 +529,7 @@ window: "Mon-Fri 02:00-05:00; Sat,Sun 00:00-08:00"
 | `drydock.stop-timeout` | config | Seconds or duration |
 | `drydock.health-timeout` | config | Seconds or duration |
 | `drydock.settle` | config | Seconds or duration |
+| `drydock.semver` | – | `patch`, `minor`, or `major`: move to newer version tags; see [Version tags](#version-tags-semver) |
 | `drydock.window` | config | Maintenance window; see [Maintenance windows](#maintenance-windows) |
 | `drydock.min-age` | config | Wait this long after a new image is first seen; seconds, duration, or days (`7d`) |
 | `drydock.health-port` | – | TCP port probed on the container IP |

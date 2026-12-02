@@ -243,6 +243,7 @@ func (s *Server) containerDetail(w http.ResponseWriter, r *http.Request, sess *s
 			HealthTimeout: view.HealthTimeout,
 			MinAge:        time.Duration(view.MinAge) * time.Second,
 			Window:        view.Window,
+			Semver:        view.Semver,
 			Schedule:      view.Schedule,
 			Approve:       view.Approve,
 			MonitorOnly:   view.MonitorOnly,
@@ -635,6 +636,7 @@ type policyView struct {
 	HealthTimeout int
 	MinAge        time.Duration
 	Window        string
+	Semver        string
 	Schedule      string
 	Approve       bool
 	MonitorOnly   bool

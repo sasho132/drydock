@@ -13,6 +13,7 @@ import (
 
 	"github.com/sasho132/drydock/internal/config"
 	"github.com/sasho132/drydock/internal/model"
+	"github.com/sasho132/drydock/internal/semver"
 	"github.com/sasho132/drydock/internal/window"
 )
 
@@ -31,6 +32,7 @@ const (
 	LabelSettle        = "settle"
 	LabelMinAge        = "min-age"
 	LabelWindow        = "window"
+	LabelSemver        = "semver"
 	LabelPriority      = "priority"
 	LabelDependsOn     = "depends-on"
 	LabelScope         = "scope"
@@ -61,10 +63,12 @@ type Policy struct {
 	Settle        time.Duration
 	MinAge        time.Duration
 	Window        window.Window
-	Priority      int
-	DependsOn     []string
-	HealthPort    int
-	HealthURL     string
+	// Semver, when set, moves the container to newer version tags.
+	Semver     semver.Policy
+	Priority   int
+	DependsOn  []string
+	HealthPort int
+	HealthURL  string
 
 	// Requires lists the managed containers DependsOn resolved to. It is set
 	// by Plan.
@@ -209,6 +213,13 @@ func Resolve(c *model.Container, cfg *config.Config) (Policy, error) {
 			p.Window = w
 		}
 	}
+	if v, ok := get(LabelSemver); ok {
+		if pol, err := semver.ParsePolicy(v); err != nil {
+			bad(LabelSemver, v, err)
+		} else {
+			p.Semver = pol
+		}
+	}
 	if v, ok := get(LabelMinAge); ok {
 		if d, err := parseSecondsOrDuration(v); err != nil {
 			bad(LabelMinAge, v, err)
@@ -252,11 +263,33 @@ func Resolve(c *model.Container, cfg *config.Config) (Policy, error) {
 	if ov, ok := cfg.Containers[c.Name()]; ok {
 		applyOverride(&p, ov)
 	}
+	if err := checkSemver(p); err != nil {
+		errs = append(errs, err)
+		p.Semver = ""
+	}
 
 	if len(errs) > 0 {
 		return p, joinErrs(errs)
 	}
 	return p, nil
+}
+
+// checkSemver rejects a semver policy that cannot work for p's container.
+func checkSemver(p Policy) error {
+	if p.Semver == "" {
+		return nil
+	}
+	c := p.Container
+	switch {
+	case c.Pinned():
+		return fmt.Errorf("semver: %s is pinned to a digest", c.ImageRef())
+	case p.NoPull:
+		return fmt.Errorf("semver needs the registry and cannot be combined with no-pull")
+	}
+	if _, ok := semver.Parse(c.Tag()); !ok {
+		return fmt.Errorf("semver: tag %q is not a version such as 1.2.3", c.Tag())
+	}
+	return nil
 }
 
 func applyOverride(p *Policy, ov config.Override) {
@@ -289,6 +322,9 @@ func applyOverride(p *Policy, ov config.Override) {
 	}
 	if ov.MinAge != nil {
 		p.MinAge = ov.MinAge.Duration
+	}
+	if ov.Semver != nil {
+		p.Semver, _ = semver.ParsePolicy(*ov.Semver) // validated; "" switches it off
 	}
 	if ov.Window != nil {
 		p.Window, _ = window.Parse(*ov.Window)

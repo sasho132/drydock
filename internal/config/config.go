@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sasho132/drydock/internal/semver"
 	"github.com/sasho132/drydock/internal/window"
 	"gopkg.in/yaml.v3"
 )
@@ -129,6 +130,7 @@ type Override struct {
 	NoPull        *bool     `yaml:"no_pull"`
 	Schedule      string    `yaml:"schedule"`
 	Window        *string   `yaml:"window"`
+	Semver        *string   `yaml:"semver"`
 	StopTimeout   Duration  `yaml:"stop_timeout"`
 	HealthTimeout Duration  `yaml:"health_timeout"`
 	MinAge        *Duration `yaml:"min_age"`
@@ -394,6 +396,11 @@ func (c *Config) Validate() error {
 		return err
 	}
 	for name, ov := range c.Containers {
+		if ov.Semver != nil && *ov.Semver != "" {
+			if _, err := semver.ParsePolicy(*ov.Semver); err != nil {
+				return fmt.Errorf("containers.%s: %w", name, err)
+			}
+		}
 		if ov.Window != nil {
 			if _, err := window.Parse(*ov.Window); err != nil {
 				return fmt.Errorf("containers.%s: %w", name, err)

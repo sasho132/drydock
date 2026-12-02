@@ -71,10 +71,13 @@ const (
 
 // Pending is a detected update awaiting manual approval.
 type Pending struct {
-	Container  string    `json:"container"`
-	Image      string    `json:"image"`
-	OldImageID string    `json:"old_image_id"`
-	NewImageID string    `json:"new_image_id,omitempty"`
+	Container  string `json:"container"`
+	Image      string `json:"image"`
+	OldImageID string `json:"old_image_id"`
+	NewImageID string `json:"new_image_id,omitempty"`
+	// NewImage is the reference the update moves to, when that is another
+	// tag.
+	NewImage   string    `json:"new_image,omitempty"`
 	NewDigest  string    `json:"new_digest,omitempty"`
 	Reason     string    `json:"reason,omitempty"`
 	DetectedAt time.Time `json:"detected_at"`

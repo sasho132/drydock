@@ -12,7 +12,8 @@
 #   5. leaves failed and rolled-back images alone until forced,
 #   6. continues following the original tag after a rollback,
 #   7. keeps anonymous volumes through updates and rollbacks,
-#   8. recovers a container when drydock is killed while stopping it.
+#   8. recovers a container when drydock is killed while stopping it,
+#   9. moves a container to the newest allowed version tag.
 #
 # Usage: ./scripts/smoke.sh
 set -euo pipefail
@@ -23,6 +24,7 @@ PORT="${PORT:-5055}"
 REG="127.0.0.1:${PORT}"
 REG_NAME="drydock-smoke-registry"
 APP_NAME="drydock-smoke-app"
+SEMVER_NAME="drydock-smoke-semver"
 WORK="$(mktemp -d)"
 
 log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -34,7 +36,8 @@ VOLUME=""
 
 cleanup() {
   if [[ -n "$DAEMON_PID" ]]; then kill -9 "$DAEMON_PID" >/dev/null 2>&1 || true; fi
-  docker rm -f "$APP_NAME" "$REG_NAME" >/dev/null 2>&1 || true
+  docker rm -f "$APP_NAME" "$SEMVER_NAME" "$REG_NAME" >/dev/null 2>&1 || true
+  docker rmi "$REG/smoke/versioned:1.0.0" "$REG/smoke/versioned:1.0.1" "$REG/smoke/versioned:1.1.0" "$REG/smoke/versioned:1.0.2-alpine" >/dev/null 2>&1 || true
   # Only the volume Docker created for the test container.
   if [[ -n "$VOLUME" ]]; then docker volume rm "$VOLUME" >/dev/null 2>&1 || true; fi
   docker rmi "$REG/smoke/app:latest" >/dev/null 2>&1 || true
@@ -196,5 +199,20 @@ grep -q 'container started again' "$WORK/state.json" || die "the container was n
 [[ "$(running)" == "running" ]] || die "container is not running after recovery"
 assert_image "$ALPINE_ID"
 assert_volume
+
+log "semver: move to the newest patch tag, nothing else"
+for tag in 1.0.0 1.0.1 1.1.0 1.0.2-alpine; do
+  docker tag busybox:1.36 "$REG/smoke/versioned:$tag"
+  docker push -q "$REG/smoke/versioned:$tag" >/dev/null
+done
+docker run -d --name "$SEMVER_NAME" --label drydock.semver=patch "$REG/smoke/versioned:1.0.0" sleep 3600 >/dev/null
+JSON="$("$BINARY" update --config "$WORK/config.yaml" --only "$SEMVER_NAME" --json 2>/dev/null)" || true
+printf '%s' "$JSON" | python3 -c 'import json,sys; o=json.load(sys.stdin)["outcomes"][0]; assert (o["status"], o.get("message")) == ("updated", "moved to tag 1.0.1"), o'
+got="$(docker inspect -f '{{.Config.Image}}' "$SEMVER_NAME")"
+[[ "$got" == "$REG/smoke/versioned:1.0.1" ]] || die "container runs $got, want tag 1.0.1"
+[[ "$(docker inspect -f '{{.State.Status}}' "$SEMVER_NAME")" == "running" ]] || die "semver container is not running"
+ok "moved to 1.0.1"
+JSON="$("$BINARY" update --config "$WORK/config.yaml" --only "$SEMVER_NAME" --json 2>/dev/null)" || true
+assert_status "$JSON" "up_to_date"
 
 printf '\n\033[1;32mSMOKE TEST PASSED\033[0m\n'
