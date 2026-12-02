@@ -3,10 +3,8 @@
 package notify
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -16,7 +14,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/sasho132/drydock/internal/config"
-	"github.com/sasho132/drydock/internal/version"
 )
 
 // Result is the notifiable outcome for one container.
@@ -66,9 +63,6 @@ func (r Report) Summary() string {
 }
 
 const (
-	// maxText is Slack's limit for the text of a section block. Longer
-	// messages are rejected as a whole. Counting bytes errs on the safe side.
-	maxText = 3000
 	// maxMessage keeps one verbose error from crowding out other containers.
 	maxMessage = 300
 	// moreReserve is room for the "... and N more" line.
@@ -79,10 +73,12 @@ const (
 // survive truncation.
 var severity = map[string]int{"failed": 0, "rolled_back": 1, "updated": 2, "pending": 3}
 
-// Text renders a multi-line human-readable report of at most maxText bytes.
-// Results needing attention come first; the rest is summarised if it does not
-// fit.
-func (r Report) Text() string {
+// Text renders a multi-line human-readable report that fits a Slack message.
+func (r Report) Text() string { return r.textWithin(slackLimit) }
+
+// textWithin renders the report in at most maxText bytes. Results needing
+// attention come first; the rest is summarised if it does not fit.
+func (r Report) textWithin(maxText int) string {
 	rank := func(res Result) int {
 		if n, ok := severity[res.Status]; ok {
 			return n
@@ -138,6 +134,7 @@ type Dispatcher struct {
 	sinks []sink
 	log   *slog.Logger
 	http  *http.Client
+	roots certPool // trusted CAs for email; nil means the system's
 
 	// OnResult, when set, is called with ResultSent or ResultFailed for every
 	// delivery.
@@ -162,7 +159,7 @@ func New(cfgs []config.Notification, log *slog.Logger) *Dispatcher {
 	d := &Dispatcher{log: log, http: &http.Client{Timeout: 15 * time.Second}}
 	for _, c := range cfgs {
 		switch c.Type {
-		case "webhook", "json", "slack":
+		case "webhook", "json", "slack", "discord", "ntfy", "email":
 			d.sinks = append(d.sinks, sink{cfg: c})
 		default:
 			log.Warn("ignoring unknown notification type", "type", c.Type)
@@ -194,13 +191,16 @@ func (d *Dispatcher) Send(ctx context.Context, r Report) {
 	}
 }
 
+// failed reports whether the run needs attention. A rolled back update is a
+// failed one, even though the service survived; a rollback someone asked for
+// is not.
+func (r Report) failed() bool { return r.Failed > 0 || (r.RolledBack > 0 && !r.Manual) }
+
 func (s sink) wants(r Report) bool {
 	if len(s.cfg.Events) == 0 {
 		return true
 	}
-	// A rolled back update is a failed one, even though the service survived.
-	// A rollback someone asked for is not.
-	failed := r.Failed > 0 || (r.RolledBack > 0 && !r.Manual)
+	failed := r.failed()
 	for _, name := range s.cfg.Events {
 		var match bool
 		switch event, _ := config.ParseEvent(name); event {
@@ -221,37 +221,16 @@ func (s sink) wants(r Report) bool {
 }
 
 func (d *Dispatcher) sendOne(ctx context.Context, cfg config.Notification, r Report) error {
-	var payload any = r
-	if cfg.Type == "slack" {
-		payload = map[string]any{
-			"text": r.Text(),
-			"blocks": []map[string]any{
-				{"type": "section", "text": map[string]string{"type": "mrkdwn", "text": "*" + r.Summary() + "*"}},
-				{"type": "section", "text": map[string]string{"type": "plain_text", "text": r.Text()}},
-			},
-		}
+	switch cfg.Type {
+	case "slack":
+		return d.sendSlack(ctx, cfg, r)
+	case "discord":
+		return d.sendDiscord(ctx, cfg, r)
+	case "ntfy":
+		return d.sendNtfy(ctx, cfg, r)
+	case "email":
+		return d.sendEmail(ctx, cfg, r)
+	default: // webhook, json
+		return postJSON(ctx, d, cfg, r)
 	}
-
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.URL, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", version.UserAgent())
-	for k, v := range cfg.Headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := d.http.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("endpoint returned %s", resp.Status)
-	}
-	return nil
 }

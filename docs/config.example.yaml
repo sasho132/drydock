@@ -102,6 +102,20 @@ notifications:
   #   events: [update, failure, rollback]
   # - type: json
   #   url: https://example.com/collect
+  # - type: discord
+  #   url: https://discord.com/api/webhooks/ID/TOKEN
+  #   events: [failure]
+  # - type: ntfy
+  #   url: https://ntfy.sh/my-drydock-topic
+  #   headers:
+  #     Authorization: Bearer ${NTFY_TOKEN}
+  # - type: email
+  #   url: smtps://smtp.example.com:465   # or smtp://host:587 for STARTTLS
+  #   username: drydock@example.com
+  #   password: ${SMTP_PASSWORD}
+  #   from: Drydock <drydock@example.com>
+  #   to: [ops@example.com]
+  #   events: [failure, rollback]
   []
 
 # Per-container overrides win over labels.

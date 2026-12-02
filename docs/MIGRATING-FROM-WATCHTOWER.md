@@ -51,16 +51,19 @@ The prefix is configurable with `label_prefix` / `DRYDOCK_LABEL_PREFIX`.
 
 ## Notifications
 
-Watchtower accepts Shoutrrr URLs. Drydock has three sinks:
+Watchtower accepts Shoutrrr URLs. Drydock has its own sinks (see the README's
+[notification types](../README.md#notification-types)):
 
-- `slack` — Slack-compatible incoming webhook; long reports are cut to Slack's
-  3000-character limit, failures first;
-- `webhook` — the full report as JSON, with custom headers;
-- `json` — identical to webhook, kept as an explicit name.
+| Shoutrrr | Drydock |
+|---|---|
+| `slack://...` | `type: slack` with the incoming-webhook URL |
+| `discord://token@id` | `type: discord`, `url: https://discord.com/api/webhooks/<id>/<token>` |
+| `ntfy://...` | `type: ntfy` with the topic URL |
+| `smtp://...` | `type: email` |
+| `generic://...` | `type: webhook` |
 
-Map `slack://...` to the Slack incoming-webhook URL. For email, Gotify, Teams,
-and the rest, point a `webhook` sink at a small relay (or run
-[Shoutrrr's CLI](https://containrrr.dev/shoutrrr/) as a sidecar).
+For Gotify, Teams, and the rest, point a `webhook` sink at a small relay (or
+run [Shoutrrr's CLI](https://containrrr.dev/shoutrrr/) as a sidecar).
 
 Reports look like:
 

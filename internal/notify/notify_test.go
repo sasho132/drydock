@@ -162,7 +162,7 @@ func TestTextFitsSlackAndKeepsFailures(t *testing.T) {
 		Result{Container: "undone", Image: "app", Status: "rolled_back"},
 		Result{Container: "broken", Image: "app", Status: "failed", Message: strings.Repeat("é", 5000)})
 	text := r.Text()
-	if len(text) > maxText || !utf8.ValidString(text) {
+	if len(text) > slackLimit || !utf8.ValidString(text) {
 		t.Fatalf("length = %d, valid = %v", len(text), utf8.ValidString(text))
 	}
 	broken, undone, ok := strings.Index(text, "broken"), strings.Index(text, "undone"), strings.Index(text, "up-to-date")
@@ -188,7 +188,7 @@ func TestTextIsCompleteWhenItFits(t *testing.T) {
 		}
 		text := r.Text()
 		full := len(r.Summary()+" in 1s") + n*len("\n  - web (app:latest): up_to_date")
-		if len(text) > maxText || strings.Contains(text, " more") != (full > maxText) {
+		if len(text) > slackLimit || strings.Contains(text, " more") != (full > slackLimit) {
 			t.Fatalf("%d results: length %d, full %d", n, len(text), full)
 		}
 	}
