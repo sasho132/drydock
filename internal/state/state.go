@@ -65,6 +65,8 @@ const (
 	PendingReasonDependency = "dependency"
 	// PendingReasonMinAge marks an image that is not old enough yet.
 	PendingReasonMinAge = "min-age"
+	// PendingReasonWindow marks an update waiting for its maintenance window.
+	PendingReasonWindow = "window"
 )
 
 // Pending is a detected update awaiting manual approval.

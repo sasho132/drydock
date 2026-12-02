@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sasho132/drydock/internal/window"
 	"gopkg.in/yaml.v3"
 )
 
@@ -121,6 +122,7 @@ type Override struct {
 	MonitorOnly   *bool     `yaml:"monitor_only"`
 	NoPull        *bool     `yaml:"no_pull"`
 	Schedule      string    `yaml:"schedule"`
+	Window        *string   `yaml:"window"`
 	StopTimeout   Duration  `yaml:"stop_timeout"`
 	HealthTimeout Duration  `yaml:"health_timeout"`
 	MinAge        *Duration `yaml:"min_age"`
@@ -160,6 +162,10 @@ type Config struct {
 	// HealthTimeout bounds how long drydock waits for a new container to
 	// become healthy before rolling back.
 	HealthTimeout Duration `yaml:"health_timeout"`
+	// Window restricts when updates are applied, for example
+	// "Mon-Fri 02:00-05:00", in the server's time zone (TZ). Empty means any
+	// time. Checks are not restricted.
+	Window string `yaml:"window"`
 	// MinAge is how long an image must have been known before it is applied
 	// automatically. 0 applies it at once.
 	MinAge Duration `yaml:"min_age"`
@@ -326,6 +332,7 @@ func (c *Config) ApplyEnv(lookup func(string) (string, bool)) error {
 	}
 
 	str("DRYDOCK_SCHEDULE", &c.Schedule)
+	str("DRYDOCK_WINDOW", &c.Window)
 	str("DRYDOCK_SCOPE", &c.Scope)
 	str("DRYDOCK_LABEL_PREFIX", &c.LabelPrefix)
 	str("DRYDOCK_LOG_LEVEL", &c.LogLevel)
@@ -376,6 +383,16 @@ func (c *Config) Validate() error {
 	}
 	if c.Concurrency < 1 {
 		return fmt.Errorf("concurrency must be at least 1")
+	}
+	if _, err := window.Parse(c.Window); err != nil {
+		return err
+	}
+	for name, ov := range c.Containers {
+		if ov.Window != nil {
+			if _, err := window.Parse(*ov.Window); err != nil {
+				return fmt.Errorf("containers.%s: %w", name, err)
+			}
+		}
 	}
 	if c.MinAge.Duration < 0 {
 		return fmt.Errorf("min_age must not be negative")

@@ -49,6 +49,9 @@ services:
       DRYDOCK_HEALTH_TIMEOUT: ${DRYDOCK_HEALTH_TIMEOUT:-2m}
       DRYDOCK_SETTLE: ${DRYDOCK_SETTLE:-3s}
       DRYDOCK_MIN_AGE: ${DRYDOCK_MIN_AGE:-}
+      DRYDOCK_WINDOW: ${DRYDOCK_WINDOW:-}
+      # Time zone for maintenance windows and logs, e.g. Europe/Berlin.
+      TZ: ${TZ:-UTC}
       DRYDOCK_LOG_LEVEL: ${DRYDOCK_LOG_LEVEL:-info}
       DRYDOCK_LOG_FORMAT: ${DRYDOCK_LOG_FORMAT:-text}
 

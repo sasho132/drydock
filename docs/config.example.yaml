@@ -40,6 +40,9 @@ health_timeout: 2m
 settle: 3s
 # Apply a new image only once it has been known this long, e.g. 24h or 7d.
 min_age: 0
+# Apply updates only inside these times (server time zone, set TZ), e.g.
+# "Mon-Fri 02:00-05:00; Sat,Sun 00:00-08:00". Empty means any time.
+window: ""
 
 # Restore the previous container automatically when verification fails.
 rollback: true
@@ -108,3 +111,4 @@ containers:
   #   schedule: "@every 24h"
   #   health_timeout: 5m
   #   min_age: 7d
+  #   window: "Sun 03:00-04:00"

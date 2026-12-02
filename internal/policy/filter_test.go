@@ -67,3 +67,26 @@ func TestMinAgePolicy(t *testing.T) {
 		t.Error("negative label accepted")
 	}
 }
+
+func TestWindowPolicy(t *testing.T) {
+	cfg := config.Default()
+	cfg.Window = "Mon 02:00-03:00"
+	c := named("web", "x").Container
+	c.Inspect.Config = &container.Config{Labels: map[string]string{}}
+	if p, _ := Resolve(c, cfg); p.Window.String() != "Mon 02:00-03:00" {
+		t.Errorf("global = %q", p.Window)
+	}
+	c.Inspect.Config.Labels["drydock.window"] = "Sun 04:00-05:00"
+	if p, _ := Resolve(c, cfg); p.Window.String() != "Sun 04:00-05:00" {
+		t.Errorf("label = %q", p.Window)
+	}
+	anytime := ""
+	cfg.Containers = map[string]config.Override{"web": {Window: &anytime}}
+	if p, _ := Resolve(c, cfg); !p.Window.Always() {
+		t.Errorf("an empty override must lift the window: %q", p.Window)
+	}
+	c.Inspect.Config.Labels["drydock.window"] = "whenever"
+	if _, err := Resolve(c, cfg); err == nil {
+		t.Error("invalid label accepted")
+	}
+}

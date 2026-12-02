@@ -242,6 +242,7 @@ func (s *Server) containerDetail(w http.ResponseWriter, r *http.Request, sess *s
 			StopTimeout:   view.StopTimeout,
 			HealthTimeout: view.HealthTimeout,
 			MinAge:        time.Duration(view.MinAge) * time.Second,
+			Window:        view.Window,
 			Schedule:      view.Schedule,
 			Approve:       view.Approve,
 			MonitorOnly:   view.MonitorOnly,
@@ -599,7 +600,8 @@ type containerRow struct {
 	Approve     bool
 	Pending     bool
 	Held        bool
-	// Waiting marks an update that is waiting for its minimum age.
+	// Waiting marks an update that is waiting for its minimum age or
+	// maintenance window.
 	Waiting     bool
 	Pinned      bool
 	CanUpdate   bool
@@ -632,6 +634,7 @@ type policyView struct {
 	StopTimeout   int
 	HealthTimeout int
 	MinAge        time.Duration
+	Window        string
 	Schedule      string
 	Approve       bool
 	MonitorOnly   bool
@@ -668,6 +671,8 @@ type settingsView struct {
 	HealthTimeout  string
 	Settle         string
 	MinAge         string
+	Window         string
+	TimeZone       string
 
 	APITokenSet bool
 	APIAddr     string
@@ -748,7 +753,7 @@ func (s *Server) rows(containers []engine.ContainerView, history []state.Entry, 
 	for _, p := range pending {
 		awaiting[p.Container] = true
 		held[p.Container] = p.Reason == state.PendingReasonHeld
-		waiting[p.Container] = p.Reason == state.PendingReasonMinAge
+		waiting[p.Container] = p.Reason == state.PendingReasonMinAge || p.Reason == state.PendingReasonWindow
 	}
 	out := make([]containerRow, 0, len(containers))
 	for _, c := range containers {
@@ -899,6 +904,8 @@ func buildSettings(cfg *config.Config) *settingsView {
 		HealthTimeout:  cfg.HealthTimeout.Duration.String(),
 		Settle:         cfg.Settle.Duration.String(),
 		MinAge:         cfg.MinAge.Duration.String(),
+		Window:         cfg.Window,
+		TimeZone:       time.Now().Format("MST (-07:00)"),
 		APITokenSet:    cfg.API.Token != "",
 		APIAddr:        cfg.API.Addr,
 		UIEnabled:      ui.Enabled,

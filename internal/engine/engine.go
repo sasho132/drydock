@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -341,6 +342,7 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options, blo
 	retryHeld := explicit
 	ready := e.readyAt(c.Name(), cand, p.MinAge)
 	young := time.Now().Before(ready)
+	closed := !p.Window.Contains(time.Now())
 
 	dry := opts.DryRun || e.cfg.DryRun
 	reason := state.PendingReasonCheck
@@ -353,6 +355,8 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options, blo
 		reason = state.PendingReasonHeld
 	case young:
 		reason = state.PendingReasonMinAge
+	case closed:
+		reason = state.PendingReasonWindow
 	case p.Approve:
 		reason = state.PendingReasonApproval
 	}
@@ -378,6 +382,9 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options, blo
 	case young && !explicit:
 		return pending(state.PendingReasonMinAge, fmt.Sprintf("too new: applies after %s, at %s",
 			p.MinAge, ready.UTC().Format("2006-01-02 15:04 UTC")))
+	case closed && !explicit:
+		return pending(state.PendingReasonWindow, "outside the maintenance window "+strconv.Quote(p.Window.String())+
+			", which opens at "+p.Window.Next(time.Now()).Format("2006-01-02 15:04 MST"))
 	case p.Approve && !opts.Force:
 		return pending(reason, "awaiting approval")
 	}
@@ -532,6 +539,23 @@ func (e *Engine) repeats(container, msg string) bool {
 	was, _, _ := strings.Cut(last.Message, ":")
 	is, _, _ := strings.Cut(msg, ":")
 	return was == is
+}
+
+// WakeAt returns when a check of p's container could next apply the update
+// it found waiting for its minimum age or maintenance window, or the zero
+// time if there is none.
+func (e *Engine) WakeAt(p policy.Policy, now time.Time) time.Time {
+	pend, ok := e.store.PendingFor(p.Container.Name())
+	if !ok {
+		return time.Time{}
+	}
+	switch pend.Reason {
+	case state.PendingReasonMinAge:
+		return p.Window.Next(pend.DetectedAt.Add(p.MinAge))
+	case state.PendingReasonWindow:
+		return p.Window.Next(now)
+	}
+	return time.Time{}
 }
 
 // readyAt returns when the candidate image has been known for minAge. Age
@@ -733,6 +757,7 @@ func (e *Engine) Containers(ctx context.Context) ([]ContainerView, error) {
 			v.StopTimeout = int(p.StopTimeout.Seconds())
 			v.HealthTimeout = int(p.HealthTimeout.Seconds())
 			v.MinAge = int(p.MinAge.Seconds())
+			v.Window = p.Window.String()
 		}
 		views = append(views, v)
 	}
@@ -770,6 +795,7 @@ type ContainerView struct {
 	StopTimeout   int               `json:"stop_timeout_seconds"`
 	HealthTimeout int               `json:"health_timeout_seconds"`
 	MinAge        int               `json:"min_age_seconds,omitempty"`
+	Window        string            `json:"window,omitempty"`
 }
 
 // History returns recent history entries.

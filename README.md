@@ -338,6 +338,7 @@ stop_timeout: 30s         # graceful stop window
 health_timeout: 2m        # how long to wait for the new container to be healthy
 settle: 3s                # stability window when there is no healthcheck
 min_age: 0                # e.g. 24h or 7d: let new images age before applying them
+window: ""                # e.g. "Mon-Fri 02:00-05:00": apply updates only then
 rollback: true            # automatic restore on failure
 cleanup: false            # remove old images after success
 keep_images: 2            # ... but keep this many previous versions
@@ -417,7 +418,7 @@ Common settings have a `DRYDOCK_*` equivalent: `DRYDOCK_CONFIG`,
 `DRYDOCK_CLEANUP`, `DRYDOCK_REMOVE_VOLUMES`, `DRYDOCK_ROLLBACK`,
 `DRYDOCK_DRY_RUN`, `DRYDOCK_LABEL_ENABLE`, `DRYDOCK_LABEL_PREFIX`,
 `DRYDOCK_MONITOR_ONLY`, `DRYDOCK_INCLUDE_STOPPED`, `DRYDOCK_STOP_TIMEOUT`,
-`DRYDOCK_HEALTH_TIMEOUT`, `DRYDOCK_SETTLE`, `DRYDOCK_MIN_AGE`, `DRYDOCK_LOG_LEVEL`,
+`DRYDOCK_HEALTH_TIMEOUT`, `DRYDOCK_SETTLE`, `DRYDOCK_MIN_AGE`, `DRYDOCK_WINDOW`, `DRYDOCK_LOG_LEVEL`,
 `DRYDOCK_LOG_FORMAT`, `DRYDOCK_API_ENABLED`, `DRYDOCK_API_ADDR`,
 `DRYDOCK_API_TOKEN`, `DRYDOCK_UI_ENABLED`, `DRYDOCK_UI_USERNAME`,
 `DRYDOCK_UI_PASSWORD`, `DRYDOCK_REGISTRY_INSECURE_SKIP_VERIFY`.
@@ -426,6 +427,29 @@ Common settings have a `DRYDOCK_*` equivalent: `DRYDOCK_CONFIG`,
 Registry `auths`, notifications, and per-container overrides are config-file
 only. Any `${VAR}` used inside the config file is expanded from the container
 environment, so tokens can be passed with `-e` or Compose `environment`.
+
+### Maintenance windows
+
+`window` (or `DRYDOCK_WINDOW`, the `drydock.window` label, or a per-container
+override) limits when updates are applied. Checks still run at any time, so an
+update found outside the window waits as pending and is applied as soon as the
+window opens, without waiting for the next scheduled check.
+
+```yaml
+window: "Mon-Fri 02:00-05:00; Sat,Sun 00:00-08:00"
+```
+
+- Separate ranges with `;`. Days are optional (every day when omitted) and can
+  be listed (`Sat,Sun`) or ranged (`Mon-Fri`, `Fri-Mon`).
+- A range that ends at or before its start runs past midnight and belongs to
+  the day it starts on: `Fri 22:00-02:00` ends early on Saturday.
+- Times are in the server's time zone. The image runs in UTC; set `TZ`, for
+  example `TZ=Europe/Berlin`, to change it. On the night clocks go back, a
+  window starting in the repeated hour may open at its first or its second
+  occurrence.
+- **Update now** in the dashboard, `drydock update --only NAME --force`, or
+  `"force": true` in the API ignore the window; `run --force` does not.
+  Rollbacks and crash recovery are never restricted.
 
 ### Container labels
 
@@ -440,6 +464,7 @@ environment, so tokens can be passed with `-e` or Compose `environment`.
 | `drydock.stop-timeout` | config | Seconds or duration |
 | `drydock.health-timeout` | config | Seconds or duration |
 | `drydock.settle` | config | Seconds or duration |
+| `drydock.window` | config | Maintenance window; see [Maintenance windows](#maintenance-windows) |
 | `drydock.min-age` | config | Wait this long after a new image is first seen; seconds, duration, or days (`7d`) |
 | `drydock.health-port` | – | TCP port probed on the container IP |
 | `drydock.health-url` | – | HTTP path probed on `health-port` |
