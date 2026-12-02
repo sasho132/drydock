@@ -75,6 +75,7 @@
     <div class="pending-main">
       <a class="name" href="/containers/view?name={{.Container}}">{{.Container}}</a>
       <span class="mono small muted">{{.Image}}</span>
+      {{if .NewImage}}<span class="mono small">→ {{.NewImage}}</span>{{end}}
       <span class="small muted">detected {{ago .DetectedAt}}</span>
       {{if eq .Reason "held"}}<span class="small muted">on hold: failed before or rolled back</span>{{else if eq .Reason "dependency"}}<span class="small muted">waiting for a dependency whose update failed</span>{{else if eq .Reason "min-age"}}<span class="small muted">waiting for the minimum age</span>{{else if eq .Reason "window"}}<span class="small muted">waiting for the maintenance window</span>{{end}}
     </div>

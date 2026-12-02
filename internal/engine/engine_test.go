@@ -24,6 +24,7 @@ type fakeDocker struct {
 	pullID    string
 	pullErr   error
 	pullCalls int
+	lastPull  string
 
 	recreateFn    func(c *model.Container, opts docker.RecreateOptions) (docker.RecreateResult, error)
 	recreateCalls int
@@ -71,8 +72,9 @@ func (f *fakeDocker) Inspect(_ context.Context, id string) (*model.Container, er
 	return nil, docker.ErrNotFound
 }
 
-func (f *fakeDocker) Pull(context.Context, string, string) (string, error) {
+func (f *fakeDocker) Pull(_ context.Context, ref, _ string) (string, error) {
 	f.pullCalls++
+	f.lastPull = ref
 	return f.pullID, f.pullErr
 }
 
@@ -105,9 +107,17 @@ type fakeResolver struct {
 	block  <-chan struct{}
 	// entered, when set, is closed once Resolve is reached.
 	entered chan struct{}
+
+	tags    []string
+	tagsErr error
+	// resolveFn, when set, answers per reference.
+	resolveFn func(ref string) (registry.Result, error)
 }
 
-func (f *fakeResolver) Resolve(context.Context, string, registry.Platform) (registry.Result, error) {
+func (f *fakeResolver) Resolve(_ context.Context, ref string, _ registry.Platform) (registry.Result, error) {
+	if f.resolveFn != nil {
+		return f.resolveFn(ref)
+	}
 	if f.entered != nil {
 		close(f.entered)
 	}
@@ -117,6 +127,8 @@ func (f *fakeResolver) Resolve(context.Context, string, registry.Platform) (regi
 	return f.result, f.err
 }
 func (f *fakeResolver) DockerAuth(string) string { return f.auth }
+
+func (f *fakeResolver) Tags(context.Context, string) ([]string, error) { return f.tags, f.tagsErr }
 
 func testContainer(name, ref, imageID, digest string, labels map[string]string) *model.Container {
 	return &model.Container{

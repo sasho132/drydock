@@ -570,3 +570,18 @@ func TestWaitingUpdateOffersUpdateNow(t *testing.T) {
 		}
 	}
 }
+
+func TestPendingShowsTheTargetTag(t *testing.T) {
+	s, svc := testServer(t, "secret")
+	svc.pending[0].NewImage = "app:1.2.4"
+	svc.containers[0].Semver = "patch"
+	for page, want := range map[string]string{"/": "→ app:1.2.4", "/containers/view?name=web": "follows newer <strong>patch</strong> releases"} {
+		req := httptest.NewRequest(http.MethodGet, page, nil)
+		req.AddCookie(sessionFor(s, "t"))
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s lacks %q", page, want)
+		}
+	}
+}

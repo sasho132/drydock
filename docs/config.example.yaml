@@ -112,3 +112,4 @@ containers:
   #   health_timeout: 5m
   #   min_age: 7d
   #   window: "Sun 03:00-04:00"
+  #   semver: patch          # move to newer patch tags, e.g. 16.4.1 -> 16.4.2

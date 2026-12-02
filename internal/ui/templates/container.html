@@ -71,6 +71,7 @@
       <dt>Health probe</dt><dd>{{if .Policy.HealthPort}}{{if .Policy.HealthURL}}HTTP {{.Policy.HealthURL}} on{{else}}TCP{{end}} port {{.Policy.HealthPort}}{{else}}container healthcheck{{end}}</dd>
       <dt>Stop timeout</dt><dd>{{.Policy.StopTimeout}}s</dd>
       <dt>Health timeout</dt><dd>{{.Policy.HealthTimeout}}s</dd>
+      <dt>Version tags</dt><dd>{{if .Policy.Semver}}follows newer <strong>{{.Policy.Semver}}</strong> releases{{else}}<span class="muted">follows its own tag</span>{{end}}</dd>
       <dt>Maintenance window</dt><dd>{{if .Policy.Window}}<code>{{.Policy.Window}}</code>{{else}}<span class="muted">any time</span>{{end}}</dd>
       <dt>Minimum image age</dt><dd>{{if .Policy.MinAge}}{{.Policy.MinAge}}{{else}}<span class="muted">none</span>{{end}}</dd>
       <dt>Monitor only</dt><dd>{{if .Policy.MonitorOnly}}yes{{else}}no{{end}}</dd>

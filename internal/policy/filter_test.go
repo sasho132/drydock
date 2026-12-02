@@ -90,3 +90,19 @@ func TestWindowPolicy(t *testing.T) {
 		t.Error("invalid label accepted")
 	}
 }
+
+func TestSemverOverride(t *testing.T) {
+	cfg := config.Default()
+	c := named("db", "x").Container
+	c.Inspect.Config = &container.Config{Image: "postgres:16.4.1", Labels: map[string]string{"drydock.semver": "patch"}}
+	if p, err := Resolve(c, cfg); err != nil || p.Semver != "patch" {
+		t.Fatalf("label = %q, %v", p.Semver, err)
+	}
+	for value, want := range map[string]string{"major": "major", "": ""} {
+		v := value
+		cfg.Containers = map[string]config.Override{"db": {Semver: &v}}
+		if p, err := Resolve(c, cfg); err != nil || string(p.Semver) != want {
+			t.Errorf("override %q = %q, %v", value, p.Semver, err)
+		}
+	}
+}

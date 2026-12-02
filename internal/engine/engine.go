@@ -43,6 +43,7 @@ type Docker interface {
 // Resolver resolves remote image digests. Implemented by *registry.Client.
 type Resolver interface {
 	Resolve(ctx context.Context, ref string, p registry.Platform) (registry.Result, error)
+	Tags(ctx context.Context, ref string) ([]string, error)
 	DockerAuth(ref string) string
 }
 
@@ -362,6 +363,9 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options, blo
 	}
 	pending := func(reason, why string) Outcome {
 		_ = e.recordPending(c, cand, reason)
+		if cand.tag != "" {
+			why = "to " + cand.tag + ", " + why
+		}
 		return finish(state.StatusPending, "update available ("+why+")", nil)
 	}
 	onHold := func(h state.Hold) Outcome {
@@ -389,14 +393,19 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options, blo
 		return pending(reason, "awaiting approval")
 	}
 
+	target := c.ImageRef()
+	if cand.ref != "" {
+		target = cand.ref
+	}
 	newID := cand.imageID
 	if newID == "" {
-		newID, err = e.docker.Pull(ctx, c.ImageRef(), e.resolver.DockerAuth(c.ImageRef()))
+		newID, err = e.docker.Pull(ctx, target, e.resolver.DockerAuth(target))
 		if err != nil {
 			out.blocksDependents = true
 			return unchanged("pull: " + err.Error())
 		}
-		if newID == c.ImageID() {
+		// Under another tag the same image is still a move to that tag.
+		if newID == c.ImageID() && cand.ref == "" {
 			_ = e.store.TrackImage(c.Name(), newID)
 			_ = e.store.ClearPending(c.Name())
 			return finish(state.StatusUpToDate, "tag moved but image content is unchanged", nil)
@@ -424,7 +433,7 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options, blo
 		return unchanged(err.Error())
 	}
 	res, err := e.docker.Recreate(ctx, c, docker.RecreateOptions{
-		ImageRef:      c.ImageRef(),
+		ImageRef:      target,
 		ImageID:       newID,
 		StopTimeout:   p.StopTimeout,
 		Rollback:      p.Rollback,
@@ -466,8 +475,12 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options, blo
 	snap := res.Snapshot
 	e.log.Info("container updated",
 		"container", c.Name(), "image", c.ImageRef(),
-		"old_image", short(res.Snapshot.ImageID), "new_image", short(newID))
-	return finish(state.StatusUpdated, "", &snap)
+		"old_image", short(res.Snapshot.ImageID), "new_image", short(newID), "new_tag", cand.tag)
+	msg := ""
+	if cand.tag != "" {
+		msg = "moved to tag " + cand.tag
+	}
+	return finish(state.StatusUpdated, msg, &snap)
 }
 
 func (e *Engine) recordWithSnapshot(c *model.Container, out Outcome, snap *model.Snapshot, status state.Status, msg string) {
@@ -499,6 +512,9 @@ type candidate struct {
 	imageID string
 	// note explains an up-to-date result.
 	note string
+	// ref and tag are set when the update moves the container to another
+	// tag; otherwise it follows its own.
+	ref, tag string
 }
 
 // candidate finds the image p's container should run and whether it already
@@ -517,7 +533,13 @@ func (e *Engine) candidate(ctx context.Context, p policy.Policy) (cand candidate
 		return candidate{imageID: id}, id == c.ImageID(), nil
 	}
 	osName, arch, variant := c.Platform()
-	remote, err := e.resolver.Resolve(ctx, c.ImageRef(), registry.Platform{OS: osName, Arch: arch, Variant: variant})
+	platform := registry.Platform{OS: osName, Arch: arch, Variant: variant}
+	if p.Semver != "" {
+		if newer, ok, err := e.newerTag(ctx, p, platform); err != nil || ok {
+			return newer, false, err
+		}
+	}
+	remote, err := e.resolver.Resolve(ctx, c.ImageRef(), platform)
 	if err != nil {
 		return candidate{}, false, fmt.Errorf("registry check: %w", err)
 	}
@@ -594,6 +616,7 @@ func (e *Engine) recordPending(c *model.Container, cand candidate, reason string
 		Image:      c.ImageRef(),
 		OldImageID: c.ImageID(),
 		NewImageID: cand.imageID,
+		NewImage:   cand.ref,
 		NewDigest:  cand.remote.Digest,
 		Reason:     reason,
 	})
@@ -758,6 +781,7 @@ func (e *Engine) Containers(ctx context.Context) ([]ContainerView, error) {
 			v.HealthTimeout = int(p.HealthTimeout.Seconds())
 			v.MinAge = int(p.MinAge.Seconds())
 			v.Window = p.Window.String()
+			v.Semver = string(p.Semver)
 		}
 		views = append(views, v)
 	}
@@ -796,6 +820,7 @@ type ContainerView struct {
 	HealthTimeout int               `json:"health_timeout_seconds"`
 	MinAge        int               `json:"min_age_seconds,omitempty"`
 	Window        string            `json:"window,omitempty"`
+	Semver        string            `json:"semver,omitempty"`
 }
 
 // History returns recent history entries.
