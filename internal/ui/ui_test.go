@@ -112,7 +112,7 @@ func TestDashboardRenders(t *testing.T) {
 		t.Fatalf("status = %d", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"Dashboard", "web", "Pending approvals", "Recent activity", "Rollback", "table responsive", `data-label="Container"`, "Approve &amp; update"} {
+	for _, want := range []string{"Dashboard", "web", "Pending updates", "Recent activity", "Rollback", "table responsive", `data-label="Container"`, "Approve &amp; update"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dashboard missing %q", want)
 		}
@@ -441,7 +441,7 @@ func TestNonActionablePendingHidesApprove(t *testing.T) {
 	if strings.Contains(body, `name="approve"`) {
 		t.Error("monitor-only pending entry offers an approve action")
 	}
-	if !strings.Contains(body, "monitor only") {
+	if !strings.Contains(body, "Monitor only") {
 		t.Error("monitor-only pending entry is not labelled")
 	}
 
@@ -450,7 +450,7 @@ func TestNonActionablePendingHidesApprove(t *testing.T) {
 	req = httptest.NewRequest(http.MethodGet, "/", nil)
 	req.AddCookie(sessionFor(s, "t"))
 	s.Handler().ServeHTTP(rec, req)
-	if !strings.Contains(rec.Body.String(), "dry run") {
+	if !strings.Contains(rec.Body.String(), "Dry run") {
 		t.Error("dry-run pending entry is not labelled")
 	}
 }
@@ -583,5 +583,73 @@ func TestPendingShowsTheTargetTag(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("%s lacks %q", page, want)
 		}
+	}
+}
+
+func TestHumanDuration(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		6 * time.Hour:                 "6 hours",
+		2 * time.Minute:               "2 minutes",
+		time.Second:                   "1 second",
+		36 * time.Hour:                "1 day 12 hours",
+		7 * 24 * time.Hour:            "7 days",
+		24*time.Hour + 30*time.Second: "1 day",
+		90 * time.Minute:              "1 hour 30 minutes",
+		0:                             "0 seconds",
+		300 * time.Millisecond:        "under a second",
+		26*time.Hour + 5*time.Minute + 9*time.Second: "1 day 2 hours",
+	} {
+		if got := humanDuration(d); got != want {
+			t.Errorf("humanDuration(%s) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+func TestStatusAndReasonLabels(t *testing.T) {
+	for in, want := range map[string]string{"rolled_back": "Rolled back", "up_to_date": "Up to date", "updated": "Updated", "something_new": "Something new", "": ""} {
+		if got := statusLabel(in); got != want {
+			t.Errorf("statusLabel(%q) = %q", in, got)
+		}
+	}
+	for _, reason := range []string{state.PendingReasonHeld, state.PendingReasonDependency, state.PendingReasonMinAge, state.PendingReasonWindow, state.PendingReasonApproval, state.PendingReasonMonitorOnly, state.PendingReasonDryRun, state.PendingReasonCheck} {
+		if label := reasonLabel(reason); label == "" || strings.Contains(label, "-") {
+			t.Errorf("reasonLabel(%q) = %q", reason, label)
+		}
+	}
+}
+
+func TestNoRawValuesOnPages(t *testing.T) {
+	s, svc := testServer(t, "secret")
+	svc.history = append(svc.history, state.Entry{Time: time.Now(), Container: "web", Status: state.StatusRolledBack})
+	svc.containers[0].MinAge = 86400
+	for _, page := range []string{"/", "/history", "/containers/view?name=web", "/settings"} {
+		req := httptest.NewRequest(http.MethodGet, page, nil)
+		req.AddCookie(sessionFor(s, "t"))
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		body := rec.Body.String()
+		for _, raw := range []string{">rolled_back<", ">updated<", "h0m0s", "0s</dd>", "Stop signal</dt><dd class=\"mono\"></dd>"} {
+			if strings.Contains(body, raw) {
+				t.Errorf("%s shows %q", page, raw)
+			}
+		}
+	}
+}
+
+func TestFaviconIsServed(t *testing.T) {
+	s, _ := testServer(t, "")
+	for path, kind := range map[string]string{"/static/logo.svg": "image/svg+xml", "/static/apple-touch-icon.png": "image/png"} {
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), kind) {
+			t.Errorf("%s: %d %s", path, rec.Code, rec.Header().Get("Content-Type"))
+		}
+	}
+}
+
+func TestHintsDoNotRepeatTheBadge(t *testing.T) {
+	row := containerRow{Approve: true, MonitorOnly: true, PendingReason: state.PendingReasonApproval, Window: "Sun 03:00-04:00"}
+	if got := policyHints(row); strings.Join(got, "|") != "monitor only|window Sun 03:00-04:00" {
+		t.Errorf("hints = %q", got)
 	}
 }

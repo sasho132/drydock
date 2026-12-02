@@ -8,9 +8,9 @@
   <div>
     <h1 class="container-title">{{.Name}}</h1>
     <div class="chips">
-      <span class="status {{if .Running}}ok{{else}}muted{{end}}">{{.Status}}</span>
-      {{if ne .Health "none"}}<span class="status {{healthClass .Health}}">{{.Health}}</span>{{end}}
-      {{if .Managed}}<span class="badge">managed</span>{{else}}<span class="badge muted">unmanaged</span>{{end}}
+      {{template "state" .}}
+      {{if not .Managed}}<span class="badge muted">not managed</span>{{end}}
+      {{if .PendingReason}}<span class="badge {{reasonClass .PendingReason}}">{{reasonLabel .PendingReason}}</span>{{if .NewImage}}<span class="mono small target">→ {{.NewImage}}</span>{{end}}{{end}}
       {{if .Pinned}}<span class="badge" title="Digest-pinned: the tag can never move">digest-pinned</span>{{end}}
       {{if .MonitorOnly}}<span class="badge warn">monitor only</span>{{end}}
       {{if .Approve}}<span class="badge info">needs approval</span>{{end}}
@@ -56,24 +56,24 @@
       <dt>Created</dt><dd>{{datetime .Created}}</dd>
       <dt>Restarts</dt><dd>{{.RestartCount}}</dd>
       <dt>Auto-remove</dt><dd>{{if .AutoRemove}}yes{{else}}no{{end}}</dd>
-      <dt>Stop signal</dt><dd class="mono">{{.StopSignal}}</dd>
+      {{if .StopSignal}}<dt>Stop signal</dt><dd class="mono">{{.StopSignal}}</dd>{{end}}
     </dl>
   </section>
 
   <section class="panel">
     <header class="panel-head"><h2>Policy</h2></header>
     <dl class="facts">
-      <dt>Schedule</dt><dd>{{if .Policy.Schedule}}<code>{{.Policy.Schedule}}</code>{{else}}global ({{$.GlobalInterval}}){{end}}</dd>
+      <dt>Schedule</dt><dd>{{if .Policy.Schedule}}<code>{{.Policy.Schedule}}</code>{{else}}every {{$.GlobalInterval}} <span class="muted">(global)</span>{{end}}</dd>
       <dt>Automatic rollback</dt><dd>{{if .Policy.Rollback}}<span class="status ok">enabled</span>{{else}}<span class="status muted">disabled</span>{{end}}</dd>
       <dt>Cleanup old images</dt><dd>{{if .Policy.Cleanup}}yes{{else}}no{{end}}</dd>
       <dt>Priority</dt><dd>{{.Policy.Priority}}</dd>
       <dt>Depends on</dt><dd>{{if .Policy.DependsOn}}{{join .Policy.DependsOn ", "}}{{else}}<span class="muted">—</span>{{end}}</dd>
       <dt>Health probe</dt><dd>{{if .Policy.HealthPort}}{{if .Policy.HealthURL}}HTTP {{.Policy.HealthURL}} on{{else}}TCP{{end}} port {{.Policy.HealthPort}}{{else}}container healthcheck{{end}}</dd>
-      <dt>Stop timeout</dt><dd>{{.Policy.StopTimeout}}s</dd>
-      <dt>Health timeout</dt><dd>{{.Policy.HealthTimeout}}s</dd>
+      <dt>Stop timeout</dt><dd>{{seconds .Policy.StopTimeout}}</dd>
+      <dt>Health timeout</dt><dd>{{seconds .Policy.HealthTimeout}}</dd>
       <dt>Version tags</dt><dd>{{if .Policy.Semver}}follows newer <strong>{{.Policy.Semver}}</strong> releases{{else}}<span class="muted">follows its own tag</span>{{end}}</dd>
       <dt>Maintenance window</dt><dd>{{if .Policy.Window}}<code>{{.Policy.Window}}</code>{{else}}<span class="muted">any time</span>{{end}}</dd>
-      <dt>Minimum image age</dt><dd>{{if .Policy.MinAge}}{{.Policy.MinAge}}{{else}}<span class="muted">none</span>{{end}}</dd>
+      <dt>Minimum image age</dt><dd>{{if .Policy.MinAge}}{{duration .Policy.MinAge}}{{else}}<span class="muted">none</span>{{end}}</dd>
       <dt>Monitor only</dt><dd>{{if .Policy.MonitorOnly}}yes{{else}}no{{end}}</dd>
       <dt>Requires approval</dt><dd>{{if .Policy.Approve}}yes{{else}}no{{end}}</dd>
     </dl>

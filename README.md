@@ -1,6 +1,8 @@
 <div align="center">
 
-# ⚓ Drydock
+<img src="docs/logo.svg" width="88" height="88" alt="">
+
+# Drydock
 
 **Refit your containers. Safely.**
 
@@ -8,7 +10,7 @@ A Docker auto-updater that pulls new images, recreates containers from their
 exact configuration, verifies the replacement is healthy, and **automatically
 rolls back when it is not.**
 
-<img src="docs/dashboard.png" alt="Drydock dashboard showing managed containers, pending approvals, and recent activity" width="940">
+<img src="docs/dashboard.png" alt="Drydock dashboard showing containers, pending updates with their reasons, and recent activity" width="940">
 
 <sub>The embedded dashboard: live status, per-container actions, and an audit trail.</sub>
 

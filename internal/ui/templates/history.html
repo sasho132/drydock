@@ -10,15 +10,15 @@
   <form method="get" action="/history" class="filters">
     <label>
       <span>Container</span>
-      <input type="search" name="container" value="{{.Query}}" placeholder="name contains…">
+      <input type="search" name="container" value="{{.Query}}" placeholder="Name contains…">
     </label>
     <label>
       <span>Status</span>
       <select name="status">
-        <option value="" {{if eq .FilterStatus ""}}selected{{end}}>any</option>
-        <option value="updated" {{if eq .FilterStatus "updated"}}selected{{end}}>updated</option>
-        <option value="failed" {{if eq .FilterStatus "failed"}}selected{{end}}>failed</option>
-        <option value="rolled_back" {{if eq .FilterStatus "rolled_back"}}selected{{end}}>rolled back</option>
+        <option value="" {{if eq .FilterStatus ""}}selected{{end}}>Any</option>
+        <option value="updated" {{if eq .FilterStatus "updated"}}selected{{end}}>Updated</option>
+        <option value="failed" {{if eq .FilterStatus "failed"}}selected{{end}}>Failed</option>
+        <option value="rolled_back" {{if eq .FilterStatus "rolled_back"}}selected{{end}}>Rolled back</option>
       </select>
     </label>
     <div class="filter-actions">
