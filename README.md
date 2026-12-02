@@ -55,58 +55,63 @@ you why.
 ## Quick start
 
 Drydock is published as a multi-platform image (`linux/amd64`,
-`linux/arm64`) at `ghcr.io/sasho132/drydock`:
+`linux/arm64`) at `ghcr.io/sasho132/drydock`. Save this as
+`docker-compose.yml` in an empty folder:
 
-```bash
-docker run -d \
-  --name drydock \
-  --restart unless-stopped \
-  --stop-timeout 120 \
-  --group-add 0 \
-  -p 127.0.0.1:8080:8080 \
-  -e DRYDOCK_INTERVAL=6h \
-  -e DRYDOCK_API_ENABLED=true \
-  -e DRYDOCK_UI_PASSWORD='choose-a-strong-password' \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  -v drydock-data:/var/lib/drydock \
-  ghcr.io/sasho132/drydock:latest
+```yaml
+services:
+  drydock:
+    image: ghcr.io/sasho132/drydock:latest
+    container_name: drydock
+    restart: unless-stopped
+    # Time to finish or undo an update that is in flight when Drydock stops.
+    stop_grace_period: 2m
+    # The group that owns the Docker socket: 0 on Docker Desktop; on Linux,
+    # the number from: stat -c '%g' /var/run/docker.sock
+    group_add:
+      - "0"
+    labels:
+      drydock.enable: "false"   # Drydock never updates itself
+    environment:
+      DRYDOCK_INTERVAL: 6h
+      DRYDOCK_API_ENABLED: "true"
+      DRYDOCK_UI_PASSWORD: choose-a-strong-password
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - drydock-data:/var/lib/drydock
+
+volumes:
+  drydock-data:
 ```
 
-> The image runs as the nonroot user, so it needs the group that owns the
-> Docker socket. On Docker Desktop that is group `0`. On Linux use
-> `--group-add "$(stat -c '%g' /var/run/docker.sock)"`. Running with
-> `--user 0:0` also works but gives up the nonroot default.
+Replace `choose-a-strong-password` and, on Linux, the group number. Then see
+what Drydock would do, without changing anything, and start it:
+
+```bash
+docker compose run --rm drydock check
+docker compose up -d
+```
 
 That is enough: every six hours Drydock checks every running container,
 updates the ones whose tag moved, and rolls back anything that fails to start.
-Open <http://localhost:8080> and sign in as `admin` with the password you chose
-(replace `choose-a-strong-password` with a real secret). Leave out the two
-`DRYDOCK_API_ENABLED`/`DRYDOCK_UI_PASSWORD` lines and `-p` to run without the
+Open <http://localhost:8080> and sign in as `admin` with your password. Leave
+out `DRYDOCK_API_ENABLED`, `DRYDOCK_UI_PASSWORD`, and `ports` to run without the
 [dashboard](#web-dashboard).
 
-For LAN access, replace `127.0.0.1` with `0.0.0.0`; if the port is reachable
-from the internet, terminate TLS in a reverse proxy and keep the container on
-`127.0.0.1`. Private images need registry credentials; see
-[Private registries](#private-registries). For a server install, the
-[Compose deployment](#deploy-on-a-server) is the recommended path.
+For LAN access, change `127.0.0.1` to `0.0.0.0`; if the port is reachable from
+the internet, terminate TLS in a reverse proxy and keep `127.0.0.1`. Private
+images need registry credentials; see [Private registries](#private-registries).
 
 `latest` is the newest release. To control when Drydock itself changes, use a
 version tag such as `ghcr.io/sasho132/drydock:v0.4.4` instead; the
 [package page](https://github.com/sasho132/drydock/pkgs/container/drydock)
 lists them all.
 
-Check what it would do first:
-
-```bash
-docker run --rm \
-  --group-add 0 \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  -v drydock-data:/var/lib/drydock \
-  ghcr.io/sasho132/drydock:latest check --json
-```
-
-On Linux, replace `--group-add 0` with
-`--group-add "$(stat -c '%g' /var/run/docker.sock)"`.
+For a long-running server, use the full Compose file from this repository
+instead: it adds a read-only filesystem, dropped capabilities, a healthcheck,
+log rotation, and settings in `.env`. See [Deploy on a server](#deploy-on-a-server).
 
 ### Without Docker
 
@@ -129,14 +134,15 @@ healthcheck, and the dashboard bound to loopback by default.
 
 ### 1. Install on the server
 
-Prerequisites: Docker Engine + Compose plugin, Git.
+Prerequisites: Docker Engine with the Compose plugin. Only two files are
+needed, the Compose file and the `.env` template:
 
 ```bash
-git clone https://github.com/sasho132/drydock.git
-cd drydock
+mkdir drydock && cd drydock
+curl -fsSLO https://raw.githubusercontent.com/sasho132/drydock/main/docker-compose.yml
+curl -fsSL https://raw.githubusercontent.com/sasho132/drydock/main/.env.example -o .env
 
-cp .env.example .env
-# Use the published image instead of building on the server
+# Use the published image
 sed -i "s|^# DRYDOCK_IMAGE=.*|DRYDOCK_IMAGE=ghcr.io/sasho132/drydock:latest|" .env
 # Linux: give the container the group that owns the socket
 sed -i "s|^DOCKER_GID=.*|DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)|" .env
@@ -152,9 +158,14 @@ docker compose up -d
 docker compose logs -f drydock
 ```
 
-The clone only provides the Compose file and the `.env` template; nothing is
-built. To build from source instead, leave `DRYDOCK_IMAGE` empty and run
-`docker compose up -d --build`.
+Keep your own changes out of `docker-compose.yml`, so that updating can replace
+it: put them in a `docker-compose.override.yml` beside it, which Compose reads
+automatically (see [Discord notifications](#discord-notifications) for an
+example).
+
+To build from source instead, clone the repository
+(`git clone https://github.com/sasho132/drydock.git`), leave `DRYDOCK_IMAGE`
+empty in `.env`, and run `docker compose up -d --build` in the clone.
 
 The dashboard listens on `127.0.0.1:8080` by default. Reach it through an SSH
 tunnel:
@@ -174,13 +185,16 @@ Drydock never updates its own container, so upgrade it deliberately:
 
 ```bash
 cd drydock
-git pull                    # newest Compose file and .env template
+# Newest Compose file; your .env and docker-compose.override.yml are kept
+curl -fsSLO https://raw.githubusercontent.com/sasho132/drydock/main/docker-compose.yml
 docker compose pull
 docker compose up -d
 ```
 
-With a version tag in `DRYDOCK_IMAGE`, change it to the new version first. When
-building from source, run `git pull` and `docker compose up -d --build`.
+With a version tag in `DRYDOCK_IMAGE`, change it to the new version first. Look
+at the [`.env` template](https://github.com/sasho132/drydock/blob/main/.env.example)
+now and then for new settings. When building from source, run `git pull` and
+`docker compose up -d --build` in the clone.
 
 History and rollback snapshots live in the `drydock-data` volume and survive
 rebuilds:
@@ -440,6 +454,55 @@ plain SMTP. Email credentials go in `username` and `password`; an `smtp://` URL 
 credentials is refused. A topic on the public ntfy.sh server can be
 read by anyone who guesses its name, so pick an unguessable one or use access
 tokens.
+
+### Discord notifications
+
+Notifications are configured in a config file, not through `DRYDOCK_*`
+variables. With the Compose deployment:
+
+1. In Discord, open **Server Settings → Integrations → Webhooks → New Webhook**,
+   choose the channel, and **Copy Webhook URL**.
+2. Add the URL to `.env`. Anyone with it can post to the channel, and `.env`
+   is the file kept private (`chmod 600`):
+
+   ```bash
+   echo 'DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/...' >> .env
+   ```
+
+3. Create `drydock.yaml` beside it. It holds no secret, only the variable's
+   name, and must stay readable by the container (`chmod 644 drydock.yaml`):
+
+   ```yaml
+   notifications:
+     - type: discord
+       url: ${DISCORD_WEBHOOK_URL}
+       events: [failure, rollback, update]
+   ```
+
+4. Create `docker-compose.override.yml`, which Compose merges into
+   `docker-compose.yml` automatically. Compose passes only the variables it
+   lists into the container, so the URL is named here too:
+
+   ```yaml
+   services:
+     drydock:
+       volumes:
+         - ./drydock.yaml:/etc/drydock/config.yaml:ro
+       environment:
+         DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL}
+   ```
+
+5. Check and apply:
+
+   ```bash
+   docker compose run --rm drydock validate   # "configuration valid"
+   docker compose up -d
+   ```
+
+To see a message right away, add `success` to `events` for a moment and run
+`docker compose run --rm drydock check`. If nothing arrives,
+`docker compose logs drydock | grep -i notification` shows what Discord
+answered. The same steps work for the other notification types.
 
 Notification `events` decide which runs are reported; without any, every run is:
 
