@@ -215,7 +215,7 @@ func TestResolveUnauthorizedWithoutCredentials(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an authorization error")
 	}
-	if !strings.Contains(err.Error(), "may not exist or may be private") {
+	if msg := err.Error(); !strings.Contains(msg, "private or does not exist") || !strings.Contains(msg, "limiting anonymous requests") {
 		t.Fatalf("error is misleading: %v", err)
 	}
 	if strings.Contains(err.Error(), "giving up") {

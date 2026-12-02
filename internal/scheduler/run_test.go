@@ -39,7 +39,7 @@ func (f *fakeWorld) List(context.Context) ([]*model.Container, error) {
 	return slices.Clone(f.containers), f.listErr
 }
 
-func (f *fakeWorld) Resolve(_ context.Context, ref string, _ registry.Platform) (registry.Result, error) {
+func (f *fakeWorld) Resolve(_ context.Context, ref string, _ registry.Platform, _ ...string) (registry.Result, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.checks[ref] = append(f.checks[ref], time.Since(f.start))
