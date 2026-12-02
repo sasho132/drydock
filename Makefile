@@ -19,6 +19,12 @@ PLATFORMS ?= linux/amd64,linux/arm64
 PUSH      ?= true
 LATEST    ?= true
 
+# Shown on the GitHub package page. A multi-platform image carries them as
+# annotations on its index; the Dockerfile's labels cover single-platform builds.
+IMAGE_SOURCE      := https://github.com/sasho132/drydock
+IMAGE_DESCRIPTION := Docker auto-updater that verifies each update and rolls back the ones that fail.
+IMAGE_LICENSES    := MIT
+
 LDFLAGS := -s -w \
   -X $(MODULE)/internal/version.Version=$(VERSION) \
   -X $(MODULE)/internal/version.Commit=$(COMMIT) \
@@ -80,6 +86,9 @@ release: ## Build and push a multi-platform image for the tagged commit (IMAGE, 
 	  --build-arg VERSION=$$tag \
 	  --build-arg COMMIT=$(COMMIT) \
 	  --build-arg DATE=$(DATE) \
+	  --annotation "index:org.opencontainers.image.source=$(IMAGE_SOURCE)" \
+	  --annotation "index:org.opencontainers.image.description=$(IMAGE_DESCRIPTION)" \
+	  --annotation "index:org.opencontainers.image.licenses=$(IMAGE_LICENSES)" \
 	  $$tags $(if $(filter true,$(PUSH)),--push,) .
 
 smoke: build ## End-to-end update/rollback test against the local Docker daemon
