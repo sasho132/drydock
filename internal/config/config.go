@@ -62,10 +62,16 @@ type Auth struct {
 
 // Notification configures one outbound notification sink.
 type Notification struct {
-	// Type is "webhook", "slack", or "json".
+	// Type is "webhook", "json", "slack", "discord", "ntfy", or "email".
 	Type string `yaml:"type"`
-	// URL is the destination for webhook/slack sinks.
+	// URL is the destination: a webhook or ntfy topic URL, or for email the
+	// SMTP server as smtp://host:587 (STARTTLS) or smtps://host:465.
 	URL string `yaml:"url"`
+	// From, To, Username, and Password configure email.
+	From     string   `yaml:"from"`
+	To       []string `yaml:"to"`
+	Username string   `yaml:"username"`
+	Password string   `yaml:"password"`
 	// Events filters which reports are sent: "success", "failure", "update",
 	// "rollback". Empty means all. See ParseEvent.
 	Events []string `yaml:"events"`
@@ -402,13 +408,8 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("log_level must be debug, info, warn or error, got %q", c.LogLevel)
 	}
 	for i, n := range c.Notifications {
-		switch n.Type {
-		case "webhook", "slack", "json":
-		default:
-			return fmt.Errorf("notifications[%d]: unknown type %q", i, n.Type)
-		}
-		if n.URL == "" {
-			return fmt.Errorf("notifications[%d]: url is required", i)
+		if err := n.validate(); err != nil {
+			return fmt.Errorf("notifications[%d]: %w", i, err)
 		}
 		for _, e := range n.Events {
 			if _, ok := ParseEvent(e); !ok {

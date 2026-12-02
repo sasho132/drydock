@@ -384,6 +384,37 @@ containers:
     monitor_only: true    # never auto-update the database
 ```
 
+### Notification types
+
+| `type` | `url` | Notes |
+|---|---|---|
+| `webhook`, `json` | any HTTP endpoint | The full report as JSON, with optional `headers` |
+| `slack` | incoming-webhook URL | Text cut to Slack's 3000 characters, failures first |
+| `discord` | `https://discord.com/api/webhooks/<id>/<token>` | Text cut to 2000 characters; never mentions anyone |
+| `ntfy` | topic URL, e.g. `https://ntfy.sh/my-topic` | Failures get high priority; use `headers` for an access token |
+| `email` | `smtps://host:465` or `smtp://host:587` | Needs `from` and `to`; `username` and `password` are optional |
+
+```yaml
+notifications:
+  - type: ntfy
+    url: https://ntfy.sh/my-drydock-topic
+    events: [failure, rollback]
+  - type: email
+    url: smtps://smtp.example.com:465
+    username: drydock@example.com
+    password: ${SMTP_PASSWORD}
+    from: Drydock <drydock@example.com>
+    to: [ops@example.com]
+```
+
+Email uses TLS from the start with `smtps://`, and STARTTLS with `smtp://`
+when the server offers it. Certificates are always verified, and a password
+is never sent without TLS; without a password, a local relay may accept
+plain SMTP. Email credentials go in `username` and `password`; an `smtp://` URL with
+credentials is refused. A topic on the public ntfy.sh server can be
+read by anyone who guesses its name, so pick an unguessable one or use access
+tokens.
+
 Notification `events` decide which runs are reported; without any, every run is:
 
 | Event | Sent when the run |
