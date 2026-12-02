@@ -113,9 +113,8 @@ go install github.com/sasho132/drydock@latest
 drydock check
 ```
 
-State is kept in `$XDG_STATE_HOME/drydock/state.json`. `drydock version` reports
-a development version for binaries installed this way; `make install` from a
-clone records the real one.
+State is kept in `$XDG_STATE_HOME/drydock/state.json`. `drydock version` shows
+the module version you installed.
 
 ## Deploy on a server
 
