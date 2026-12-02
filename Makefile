@@ -12,12 +12,19 @@ DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 DOCKER_PLATFORM ?=
 DOCKER_NETWORK  ?=
 
+# make release: where the image goes and for which platforms. PUSH=false builds
+# without pushing; LATEST=false leaves the latest tag alone.
+IMAGE     ?= ghcr.io/sasho132/drydock
+PLATFORMS ?= linux/amd64,linux/arm64
+PUSH      ?= true
+LATEST    ?= true
+
 LDFLAGS := -s -w \
   -X $(MODULE)/internal/version.Version=$(VERSION) \
   -X $(MODULE)/internal/version.Commit=$(COMMIT) \
   -X $(MODULE)/internal/version.Date=$(DATE)
 
-.PHONY: all build install dev test test-race vet fmt fmt-check check docker smoke hooks clean help
+.PHONY: all build install dev test test-race vet fmt fmt-check check docker release smoke hooks clean help
 
 all: check build
 
@@ -58,6 +65,22 @@ docker: ## Build the container image (DOCKER_PLATFORM=linux/amd64 DOCKER_NETWORK
 	  --build-arg COMMIT=$(COMMIT) \
 	  --build-arg DATE=$(DATE) \
 	  -t drydock:$(VERSION) -t drydock:latest .
+
+release: ## Build and push a multi-platform image for the tagged commit (IMAGE, PLATFORMS, PUSH, LATEST)
+	@tag=$$(git describe --tags --exact-match 2>/dev/null) || { echo "release: HEAD has no tag; tag it first, e.g. git tag v1.2.3"; exit 1; }; \
+	if [ -n "$$(git status --porcelain)" ]; then echo "release: commit or stash your changes first"; exit 1; fi; \
+	if [ "$(PUSH)" = true ] && ! git ls-remote --exit-code --tags origin "refs/tags/$$tag" >/dev/null; then \
+	  echo "release: push the tag first: git push origin $$tag"; exit 1; fi; \
+	tags="-t $(IMAGE):$$tag"; \
+	if [ "$(LATEST)" = true ]; then tags="$$tags -t $(IMAGE):latest"; fi; \
+	echo "release: $(IMAGE):$$tag for $(PLATFORMS)"; \
+	set -x; docker buildx build \
+	  --platform $(PLATFORMS) \
+	  $(if $(DOCKER_NETWORK),--network=$(DOCKER_NETWORK),) \
+	  --build-arg VERSION=$$tag \
+	  --build-arg COMMIT=$(COMMIT) \
+	  --build-arg DATE=$(DATE) \
+	  $$tags $(if $(filter true,$(PUSH)),--push,) .
 
 smoke: build ## End-to-end update/rollback test against the local Docker daemon
 	./scripts/smoke.sh

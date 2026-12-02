@@ -203,24 +203,42 @@ container. `restart: unless-stopped` still handles process exits.
 
 ### Using a prebuilt image
 
-No image is published automatically. Build one for every platform you need and
-push it to a registry of your own:
+No image is published automatically. To publish one to the GitHub Container
+Registry (or any other), log in once with a token that can write packages:
 
 ```bash
-docker buildx build --platform linux/amd64,linux/arm64 \
-  -t ghcr.io/sasho132/drydock:latest --push .
+gh auth refresh -s write:packages
+gh auth token | docker login ghcr.io -u <your-user> --password-stdin
 ```
 
-Make the package public, or run `docker login ghcr.io` on the server, then
-switch the image in `.env` instead of building on the server:
+Then tag a release, push the tag, and run `make release` on that commit. It
+builds for `linux/amd64` and `linux/arm64` with the version, commit, and date
+stamped in, and pushes `ghcr.io/sasho132/drydock:<tag>` and `:latest`:
+
+```bash
+git tag v1.2.3 && git push origin v1.2.3
+make release
+```
+
+`IMAGE=ghcr.io/<you>/drydock` publishes elsewhere, `PLATFORMS=linux/arm64`
+narrows the platforms, `LATEST=false` leaves `latest` alone, and `PUSH=false`
+only builds. Go cross-compiles for each platform natively, so no emulation is
+needed. If `docker buildx` reports that multi-platform builds are not
+supported, create a builder for them once: `docker buildx create --use`.
+
+A new package on GitHub is private. Make it public in the package settings, or
+run `docker login ghcr.io` on the server too. Then switch the image in `.env`
+instead of building on the server:
 
 ```bash
 # .env
-DRYDOCK_IMAGE=ghcr.io/sasho132/drydock:latest
+DRYDOCK_IMAGE=ghcr.io/sasho132/drydock:v1.2.3
 
 docker compose pull
 docker compose up -d
 ```
+
+Pinning a version rather than `latest` keeps upgrades deliberate.
 
 ### Troubleshooting
 
