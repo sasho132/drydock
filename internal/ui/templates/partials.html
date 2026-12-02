@@ -28,7 +28,7 @@
           {{if .MonitorOnly}}<span class="badge warn">monitor</span>{{end}}
           {{if .Approve}}<span class="badge info">approval</span>{{end}}
           {{if .Held}}<span class="badge warn" title="This image failed before or was rolled back">on hold</span>{{end}}
-          {{if .Waiting}}<span class="badge info" title="The new image is not old enough yet">waiting</span>{{end}}
+          {{if .Waiting}}<span class="badge info" title="Waiting for the minimum image age or the maintenance window">waiting</span>{{end}}
         </td>
         <td data-label="Last change" class="muted small last-change">
           {{if .LastTime.IsZero}}<span class="muted">—</span>{{else}}<span class="status {{statusClass .LastStatus}}">{{.LastStatus}}</span> <span title="{{datetime .LastTime}}">{{ago .LastTime}}</span>{{end}}
@@ -76,7 +76,7 @@
       <a class="name" href="/containers/view?name={{.Container}}">{{.Container}}</a>
       <span class="mono small muted">{{.Image}}</span>
       <span class="small muted">detected {{ago .DetectedAt}}</span>
-      {{if eq .Reason "held"}}<span class="small muted">on hold: failed before or rolled back</span>{{else if eq .Reason "dependency"}}<span class="small muted">waiting for a dependency whose update failed</span>{{else if eq .Reason "min-age"}}<span class="small muted">waiting for the minimum age</span>{{end}}
+      {{if eq .Reason "held"}}<span class="small muted">on hold: failed before or rolled back</span>{{else if eq .Reason "dependency"}}<span class="small muted">waiting for a dependency whose update failed</span>{{else if eq .Reason "min-age"}}<span class="small muted">waiting for the minimum age</span>{{else if eq .Reason "window"}}<span class="small muted">waiting for the maintenance window</span>{{end}}
     </div>
     {{if $.CanAct}}
       {{if not .Actionable}}
@@ -89,7 +89,7 @@
         <input type="hidden" name="container" value="{{.Container}}">
         <input type="hidden" name="next" value="{{$.Path}}">
         <input type="hidden" name="approve" value="1">
-        <button class="btn xs primary" type="submit" {{if $.JobRunning}}disabled{{end}}>{{if eq .Reason "approval"}}Approve &amp; update{{else if eq .Reason "held"}}Retry update{{else if eq .Reason "min-age"}}Update now{{else}}Update{{end}}</button>
+        <button class="btn xs primary" type="submit" {{if $.JobRunning}}disabled{{end}}>{{if eq .Reason "approval"}}Approve &amp; update{{else if eq .Reason "held"}}Retry update{{else if or (eq .Reason "min-age") (eq .Reason "window")}}Update now{{else}}Update{{end}}</button>
       </form>
       {{end}}
     {{end}}

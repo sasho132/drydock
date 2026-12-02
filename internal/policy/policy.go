@@ -13,6 +13,7 @@ import (
 
 	"github.com/sasho132/drydock/internal/config"
 	"github.com/sasho132/drydock/internal/model"
+	"github.com/sasho132/drydock/internal/window"
 )
 
 // Well-known label suffixes. The full key is "<prefix>.<suffix>", for example
@@ -29,6 +30,7 @@ const (
 	LabelHealthTimeout = "health-timeout"
 	LabelSettle        = "settle"
 	LabelMinAge        = "min-age"
+	LabelWindow        = "window"
 	LabelPriority      = "priority"
 	LabelDependsOn     = "depends-on"
 	LabelScope         = "scope"
@@ -58,6 +60,7 @@ type Policy struct {
 	HealthTimeout time.Duration
 	Settle        time.Duration
 	MinAge        time.Duration
+	Window        window.Window
 	Priority      int
 	DependsOn     []string
 	HealthPort    int
@@ -197,6 +200,15 @@ func Resolve(c *model.Container, cfg *config.Config) (Policy, error) {
 			p.HealthTimeout = d
 		}
 	}
+	// The configuration is validated, so the global window parses.
+	p.Window, _ = window.Parse(cfg.Window)
+	if v, ok := get(LabelWindow); ok {
+		if w, err := window.Parse(v); err != nil {
+			bad(LabelWindow, v, err)
+		} else {
+			p.Window = w
+		}
+	}
 	if v, ok := get(LabelMinAge); ok {
 		if d, err := parseSecondsOrDuration(v); err != nil {
 			bad(LabelMinAge, v, err)
@@ -277,6 +289,9 @@ func applyOverride(p *Policy, ov config.Override) {
 	}
 	if ov.MinAge != nil {
 		p.MinAge = ov.MinAge.Duration
+	}
+	if ov.Window != nil {
+		p.Window, _ = window.Parse(*ov.Window)
 	}
 }
 

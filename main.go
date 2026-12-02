@@ -7,6 +7,9 @@ package main
 
 import (
 	"os"
+	// The runtime image has no time zone files; maintenance windows and TZ
+	// need them.
+	_ "time/tzdata"
 
 	"github.com/sasho132/drydock/cmd"
 )

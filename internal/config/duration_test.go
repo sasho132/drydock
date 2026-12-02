@@ -50,3 +50,24 @@ func TestMinAgeSettings(t *testing.T) {
 		t.Errorf("negative override = %v", err)
 	}
 }
+
+func TestWindowSettings(t *testing.T) {
+	var cfg Config
+	if err := yaml.Unmarshal([]byte("window: Mon 02:00-03:00\ncontainers:\n  db:\n    window: \"\"\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Window != "Mon 02:00-03:00" || cfg.Containers["db"].Window == nil || *cfg.Containers["db"].Window != "" {
+		t.Errorf("cfg = %+v", cfg)
+	}
+	c := Default()
+	c.Window = "Mon 02:00"
+	if err := c.Validate(); err == nil {
+		t.Error("invalid window accepted")
+	}
+	c = Default()
+	bad := "26:00-27:00"
+	c.Containers = map[string]Override{"db": {Window: &bad}}
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "containers.db") {
+		t.Errorf("invalid override = %v", err)
+	}
+}

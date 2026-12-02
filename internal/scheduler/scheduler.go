@@ -65,6 +65,9 @@ type Scheduler struct {
 	log    *slog.Logger
 
 	next map[string]time.Time
+	// woken remembers the last wake-up per container, so that a wake-up which
+	// did not change anything is not repeated.
+	woken map[string]time.Time
 	// Immediate runs every container as soon as it is discovered. Set to false
 	// to wait for its first scheduled slot instead.
 	Immediate bool
@@ -87,6 +90,7 @@ func New(eng *engine.Engine, cfg *config.Config, log *slog.Logger) *Scheduler {
 		cfg:       cfg,
 		log:       log,
 		next:      map[string]time.Time{},
+		woken:     map[string]time.Time{},
 		Immediate: true,
 		Refresh:   time.Minute,
 	}
@@ -134,17 +138,32 @@ func (s *Scheduler) Run(ctx context.Context) error {
 				s.next[name] = next
 			}
 
-			if !next.After(now) {
+			// An update waiting for its minimum age or maintenance window is
+			// checked again as soon as it may apply, not at the next slot.
+			wake := s.engine.WakeAt(p, now)
+			if wake.Equal(s.woken[name]) {
+				wake = time.Time{}
+			}
+
+			switch {
+			case !next.After(now):
 				due = append(due, name)
 				s.next[name] = s.scheduleNext(name, p.Schedule, now)
+			case !wake.IsZero() && !wake.After(now):
+				due = append(due, name)
+				s.woken[name] = wake
+				wake = time.Time{}
 			}
-			if n := s.next[name]; earliest.IsZero() || n.Before(earliest) {
-				earliest = n
+			for _, n := range []time.Time{s.next[name], wake} {
+				if !n.IsZero() && (earliest.IsZero() || n.Before(earliest)) {
+					earliest = n
+				}
 			}
 		}
 		for name := range s.next {
 			if !seen[name] {
 				delete(s.next, name)
+				delete(s.woken, name)
 			}
 		}
 
