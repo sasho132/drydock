@@ -28,6 +28,7 @@ const (
 	LabelStopTimeout   = "stop-timeout"
 	LabelHealthTimeout = "health-timeout"
 	LabelSettle        = "settle"
+	LabelMinAge        = "min-age"
 	LabelPriority      = "priority"
 	LabelDependsOn     = "depends-on"
 	LabelScope         = "scope"
@@ -56,6 +57,7 @@ type Policy struct {
 	StopTimeout   time.Duration
 	HealthTimeout time.Duration
 	Settle        time.Duration
+	MinAge        time.Duration
 	Priority      int
 	DependsOn     []string
 	HealthPort    int
@@ -112,6 +114,7 @@ func Resolve(c *model.Container, cfg *config.Config) (Policy, error) {
 		StopTimeout:   cfg.StopTimeout.Duration,
 		HealthTimeout: cfg.HealthTimeout.Duration,
 		Settle:        cfg.Settle.Duration,
+		MinAge:        cfg.MinAge.Duration,
 		Schedule:      cfg.Schedule,
 	}
 
@@ -194,6 +197,13 @@ func Resolve(c *model.Container, cfg *config.Config) (Policy, error) {
 			p.HealthTimeout = d
 		}
 	}
+	if v, ok := get(LabelMinAge); ok {
+		if d, err := parseSecondsOrDuration(v); err != nil {
+			bad(LabelMinAge, v, err)
+		} else {
+			p.MinAge = d
+		}
+	}
 	if v, ok := get(LabelSettle); ok {
 		if d, err := parseSecondsOrDuration(v); err != nil {
 			bad(LabelSettle, v, err)
@@ -264,6 +274,9 @@ func applyOverride(p *Policy, ov config.Override) {
 	}
 	if ov.Priority != nil {
 		p.Priority = *ov.Priority
+	}
+	if ov.MinAge != nil {
+		p.MinAge = ov.MinAge.Duration
 	}
 }
 
@@ -512,7 +525,7 @@ func parseSecondsOrDuration(v string) (time.Duration, error) {
 		}
 		return time.Duration(n) * time.Second, nil
 	}
-	d, err := time.ParseDuration(v)
+	d, err := config.ParseDuration(v)
 	if err != nil {
 		return 0, err
 	}

@@ -63,6 +63,8 @@ const (
 	// PendingReasonDependency marks an update waiting for a dependency whose
 	// own update failed.
 	PendingReasonDependency = "dependency"
+	// PendingReasonMinAge marks an image that is not old enough yet.
+	PendingReasonMinAge = "min-age"
 )
 
 // Pending is a detected update awaiting manual approval.
@@ -74,6 +76,19 @@ type Pending struct {
 	NewDigest  string    `json:"new_digest,omitempty"`
 	Reason     string    `json:"reason,omitempty"`
 	DetectedAt time.Time `json:"detected_at"`
+}
+
+func (p Pending) sameImage(o Pending) bool {
+	return p.NewDigest == o.NewDigest && p.NewImageID == o.NewImageID
+}
+
+// PendingFor returns the pending update recorded for a container.
+func (s *Store) PendingFor(container string) (Pending, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = s.refreshLocked() // on error, answer from memory
+	p, ok := s.data.Pending[container]
+	return p, ok
 }
 
 // Actionable reports whether approving this entry can actually update the
@@ -261,6 +276,10 @@ func (s *Store) SetPending(p Pending) error {
 	}
 	if p.DetectedAt.IsZero() {
 		p.DetectedAt = time.Now().UTC()
+		// The same update seen again keeps the time it was first seen.
+		if old, ok := s.data.Pending[p.Container]; ok && old.sameImage(p) {
+			p.DetectedAt = old.DetectedAt
+		}
 	}
 	s.data.Pending[p.Container] = p
 	return s.saveLocked()

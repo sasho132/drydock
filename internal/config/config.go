@@ -37,7 +37,7 @@ func (d *Duration) UnmarshalYAML(node *yaml.Node) error {
 	case float64:
 		d.Duration = time.Duration(v * float64(time.Second))
 	case string:
-		parsed, err := time.ParseDuration(strings.TrimSpace(v))
+		parsed, err := ParseDuration(v)
 		if err != nil {
 			return fmt.Errorf("invalid duration %q: %w", v, err)
 		}
@@ -117,15 +117,16 @@ type APIConfig struct {
 // Override replaces policy values for a specific container by name. Values set
 // here beat labels, which beat global defaults.
 type Override struct {
-	Enabled       *bool    `yaml:"enabled"`
-	MonitorOnly   *bool    `yaml:"monitor_only"`
-	NoPull        *bool    `yaml:"no_pull"`
-	Schedule      string   `yaml:"schedule"`
-	StopTimeout   Duration `yaml:"stop_timeout"`
-	HealthTimeout Duration `yaml:"health_timeout"`
-	Approve       *bool    `yaml:"approve"`
-	Rollback      *bool    `yaml:"rollback"`
-	Priority      *int     `yaml:"priority"`
+	Enabled       *bool     `yaml:"enabled"`
+	MonitorOnly   *bool     `yaml:"monitor_only"`
+	NoPull        *bool     `yaml:"no_pull"`
+	Schedule      string    `yaml:"schedule"`
+	StopTimeout   Duration  `yaml:"stop_timeout"`
+	HealthTimeout Duration  `yaml:"health_timeout"`
+	MinAge        *Duration `yaml:"min_age"`
+	Approve       *bool     `yaml:"approve"`
+	Rollback      *bool     `yaml:"rollback"`
+	Priority      *int      `yaml:"priority"`
 }
 
 // Config is drydock's complete runtime configuration.
@@ -159,6 +160,9 @@ type Config struct {
 	// HealthTimeout bounds how long drydock waits for a new container to
 	// become healthy before rolling back.
 	HealthTimeout Duration `yaml:"health_timeout"`
+	// MinAge is how long an image must have been known before it is applied
+	// automatically. 0 applies it at once.
+	MinAge Duration `yaml:"min_age"`
 	// Settle is how long a container without a healthcheck must stay running
 	// before the update is considered successful.
 	Settle Duration `yaml:"settle"`
@@ -313,7 +317,7 @@ func (c *Config) ApplyEnv(lookup func(string) (string, bool)) error {
 		if !ok || v == "" {
 			return nil
 		}
-		d, err := time.ParseDuration(v)
+		d, err := ParseDuration(v)
 		if err != nil {
 			return fmt.Errorf("%s: %w", key, err)
 		}
@@ -338,6 +342,7 @@ func (c *Config) ApplyEnv(lookup func(string) (string, bool)) error {
 		duration("DRYDOCK_STOP_TIMEOUT", &c.StopTimeout),
 		duration("DRYDOCK_HEALTH_TIMEOUT", &c.HealthTimeout),
 		duration("DRYDOCK_SETTLE", &c.Settle),
+		duration("DRYDOCK_MIN_AGE", &c.MinAge),
 		boolean("DRYDOCK_INCLUDE_STOPPED", &c.IncludeStopped),
 		boolean("DRYDOCK_MONITOR_ONLY", &c.MonitorOnly),
 		boolean("DRYDOCK_LABEL_ENABLE", &c.LabelEnable),
@@ -371,6 +376,14 @@ func (c *Config) Validate() error {
 	}
 	if c.Concurrency < 1 {
 		return fmt.Errorf("concurrency must be at least 1")
+	}
+	if c.MinAge.Duration < 0 {
+		return fmt.Errorf("min_age must not be negative")
+	}
+	for name, ov := range c.Containers {
+		if ov.MinAge != nil && ov.MinAge.Duration < 0 {
+			return fmt.Errorf("containers.%s.min_age must not be negative", name)
+		}
 	}
 	if c.KeepImages < 0 {
 		return fmt.Errorf("keep_images must not be negative")

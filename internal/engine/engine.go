@@ -336,7 +336,11 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options, blo
 	e.metrics.IncScan("update_available")
 
 	hold, held := e.store.Held(c.Name(), digests, cand.imageID)
-	retryHeld := opts.Force && !opts.Scheduled
+	// Only someone asking for this update may skip the safeguards.
+	explicit := opts.Force && !opts.Scheduled
+	retryHeld := explicit
+	ready := e.readyAt(c.Name(), cand, p.MinAge)
+	young := time.Now().Before(ready)
 
 	dry := opts.DryRun || e.cfg.DryRun
 	reason := state.PendingReasonCheck
@@ -347,6 +351,8 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options, blo
 		reason = state.PendingReasonDryRun
 	case held:
 		reason = state.PendingReasonHeld
+	case young:
+		reason = state.PendingReasonMinAge
 	case p.Approve:
 		reason = state.PendingReasonApproval
 	}
@@ -369,6 +375,9 @@ func (e *Engine) process(ctx context.Context, p policy.Policy, opts Options, blo
 		return onHold(hold)
 	case blockedBy != "":
 		return pending(state.PendingReasonDependency, "waiting for "+blockedBy+", whose update failed")
+	case young && !explicit:
+		return pending(state.PendingReasonMinAge, fmt.Sprintf("too new: applies after %s, at %s",
+			p.MinAge, ready.UTC().Format("2006-01-02 15:04 UTC")))
 	case p.Approve && !opts.Force:
 		return pending(reason, "awaiting approval")
 	}
@@ -523,6 +532,21 @@ func (e *Engine) repeats(container, msg string) bool {
 	was, _, _ := strings.Cut(last.Message, ":")
 	is, _, _ := strings.Cut(msg, ":")
 	return was == is
+}
+
+// readyAt returns when the candidate image has been known for minAge. Age
+// counts from the first check that found it, because the build date in an
+// image can be anything (reproducible builds use 1970).
+func (e *Engine) readyAt(container string, cand candidate, minAge time.Duration) time.Time {
+	if minAge <= 0 {
+		return time.Time{}
+	}
+	first := time.Now()
+	if p, ok := e.store.PendingFor(container); ok &&
+		p.NewDigest == cand.remote.Digest && p.NewImageID == cand.imageID {
+		first = p.DetectedAt
+	}
+	return first.Add(minAge)
 }
 
 // hold stops an image from being applied to a container again automatically.
@@ -708,6 +732,7 @@ func (e *Engine) Containers(ctx context.Context) ([]ContainerView, error) {
 			v.HealthURL = p.HealthURL
 			v.StopTimeout = int(p.StopTimeout.Seconds())
 			v.HealthTimeout = int(p.HealthTimeout.Seconds())
+			v.MinAge = int(p.MinAge.Seconds())
 		}
 		views = append(views, v)
 	}
@@ -744,6 +769,7 @@ type ContainerView struct {
 	HealthURL     string            `json:"health_url,omitempty"`
 	StopTimeout   int               `json:"stop_timeout_seconds"`
 	HealthTimeout int               `json:"health_timeout_seconds"`
+	MinAge        int               `json:"min_age_seconds,omitempty"`
 }
 
 // History returns recent history entries.

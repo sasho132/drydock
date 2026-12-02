@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestHolds(t *testing.T) {
@@ -44,5 +45,28 @@ func TestHolds(t *testing.T) {
 	}
 	if n := len(s.data.Held["web"]); n != maxHolds || !held("web", "", fmt.Sprint("n", maxHolds+4)) {
 		t.Errorf("holds = %d, want the newest %d", n, maxHolds)
+	}
+}
+
+func TestPendingKeepsFirstSeen(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := time.Now().Add(-time.Hour).UTC()
+	set := func(p Pending) time.Time {
+		t.Helper()
+		if err := s.SetPending(p); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := s.PendingFor("web")
+		return got.DetectedAt
+	}
+	set(Pending{Container: "web", NewDigest: "d1", Reason: PendingReasonCheck, DetectedAt: first})
+	if got := set(Pending{Container: "web", NewDigest: "d1", Reason: PendingReasonApproval}); !got.Equal(first) {
+		t.Errorf("same image, new reason: %s", got)
+	}
+	if got := set(Pending{Container: "web", NewDigest: "d2"}); got.Equal(first) {
+		t.Error("a different image kept the old time")
 	}
 }
