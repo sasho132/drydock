@@ -241,6 +241,7 @@ func (s *Server) containerDetail(w http.ResponseWriter, r *http.Request, sess *s
 			HealthURL:     view.HealthURL,
 			StopTimeout:   view.StopTimeout,
 			HealthTimeout: view.HealthTimeout,
+			MinAge:        time.Duration(view.MinAge) * time.Second,
 			Schedule:      view.Schedule,
 			Approve:       view.Approve,
 			MonitorOnly:   view.MonitorOnly,
@@ -598,6 +599,8 @@ type containerRow struct {
 	Approve     bool
 	Pending     bool
 	Held        bool
+	// Waiting marks an update that is waiting for its minimum age.
+	Waiting     bool
 	Pinned      bool
 	CanUpdate   bool
 	BlockedWhy  string
@@ -628,6 +631,7 @@ type policyView struct {
 	HealthURL     string
 	StopTimeout   int
 	HealthTimeout int
+	MinAge        time.Duration
 	Schedule      string
 	Approve       bool
 	MonitorOnly   bool
@@ -663,6 +667,7 @@ type settingsView struct {
 	StopTimeout    string
 	HealthTimeout  string
 	Settle         string
+	MinAge         string
 
 	APITokenSet bool
 	APIAddr     string
@@ -739,9 +744,11 @@ func (s *Server) rows(containers []engine.ContainerView, history []state.Entry, 
 	}
 	awaiting := make(map[string]bool, len(pending))
 	held := map[string]bool{}
+	waiting := map[string]bool{}
 	for _, p := range pending {
 		awaiting[p.Container] = true
 		held[p.Container] = p.Reason == state.PendingReasonHeld
+		waiting[p.Container] = p.Reason == state.PendingReasonMinAge
 	}
 	out := make([]containerRow, 0, len(containers))
 	for _, c := range containers {
@@ -759,6 +766,7 @@ func (s *Server) rows(containers []engine.ContainerView, history []state.Entry, 
 			Approve:     c.Approve,
 			Pending:     awaiting[c.Name],
 			Held:        held[c.Name],
+			Waiting:     waiting[c.Name],
 			Pinned:      c.Pinned,
 			CanUpdate:   canUpdate,
 			BlockedWhy:  blockedWhy,
@@ -890,6 +898,7 @@ func buildSettings(cfg *config.Config) *settingsView {
 		StopTimeout:    cfg.StopTimeout.Duration.String(),
 		HealthTimeout:  cfg.HealthTimeout.Duration.String(),
 		Settle:         cfg.Settle.Duration.String(),
+		MinAge:         cfg.MinAge.Duration.String(),
 		APITokenSet:    cfg.API.Token != "",
 		APIAddr:        cfg.API.Addr,
 		UIEnabled:      ui.Enabled,

@@ -273,6 +273,13 @@ For each container whose image digest changed:
   dashboard, `drydock update --only NAME --force`, or `"force": true` in the
   API. A daemon started with `run --force` does not override holds. A failure
   with a passing cause (say, a database that was briefly down) is held too.
+- **New images can age first.** With `min_age` (or `drydock.min-age`), an
+  update waits until Drydock has known the new image that long, counted from
+  the first check that found it. A release that is pulled or fixed within that
+  time is never applied. A tag that changes more often than `min_age` is never
+  applied automatically. **Update now** in the dashboard, `drydock update
+  --only NAME --force`, or `"force": true` in the API skips the wait; `run
+  --force` does not.
 - **Dependents wait.** When a container's update fails, containers that depend
   on it are not updated in that run, nor while the failed image is on hold.
   Updating one on its own with `--only` or the dashboard is still possible. A
@@ -330,6 +337,7 @@ concurrency: 2            # containers updated in parallel
 stop_timeout: 30s         # graceful stop window
 health_timeout: 2m        # how long to wait for the new container to be healthy
 settle: 3s                # stability window when there is no healthcheck
+min_age: 0                # e.g. 24h or 7d: let new images age before applying them
 rollback: true            # automatic restore on failure
 cleanup: false            # remove old images after success
 keep_images: 2            # ... but keep this many previous versions
@@ -409,7 +417,7 @@ Common settings have a `DRYDOCK_*` equivalent: `DRYDOCK_CONFIG`,
 `DRYDOCK_CLEANUP`, `DRYDOCK_REMOVE_VOLUMES`, `DRYDOCK_ROLLBACK`,
 `DRYDOCK_DRY_RUN`, `DRYDOCK_LABEL_ENABLE`, `DRYDOCK_LABEL_PREFIX`,
 `DRYDOCK_MONITOR_ONLY`, `DRYDOCK_INCLUDE_STOPPED`, `DRYDOCK_STOP_TIMEOUT`,
-`DRYDOCK_HEALTH_TIMEOUT`, `DRYDOCK_SETTLE`, `DRYDOCK_LOG_LEVEL`,
+`DRYDOCK_HEALTH_TIMEOUT`, `DRYDOCK_SETTLE`, `DRYDOCK_MIN_AGE`, `DRYDOCK_LOG_LEVEL`,
 `DRYDOCK_LOG_FORMAT`, `DRYDOCK_API_ENABLED`, `DRYDOCK_API_ADDR`,
 `DRYDOCK_API_TOKEN`, `DRYDOCK_UI_ENABLED`, `DRYDOCK_UI_USERNAME`,
 `DRYDOCK_UI_PASSWORD`, `DRYDOCK_REGISTRY_INSECURE_SKIP_VERIFY`.
@@ -432,6 +440,7 @@ environment, so tokens can be passed with `-e` or Compose `environment`.
 | `drydock.stop-timeout` | config | Seconds or duration |
 | `drydock.health-timeout` | config | Seconds or duration |
 | `drydock.settle` | config | Seconds or duration |
+| `drydock.min-age` | config | Wait this long after a new image is first seen; seconds, duration, or days (`7d`) |
 | `drydock.health-port` | – | TCP port probed on the container IP |
 | `drydock.health-url` | – | HTTP path probed on `health-port` |
 | `drydock.cleanup` | config | Remove old images after success |

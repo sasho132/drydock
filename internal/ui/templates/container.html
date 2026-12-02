@@ -23,8 +23,8 @@
       <input type="hidden" name="csrf" value="{{$.CSRF}}">
       <input type="hidden" name="container" value="{{.Name}}">
       <input type="hidden" name="next" value="{{$.Path}}">
-      {{if or .Held (and .Approve .Pending)}}<input type="hidden" name="approve" value="1">{{end}}
-      <button class="btn primary" type="submit" {{if $.JobRunning}}disabled{{end}}>{{if .Held}}Retry update{{else if and .Approve .Pending}}Approve &amp; update{{else}}Update now{{end}}</button>
+      {{if or .Held .Waiting (and .Approve .Pending)}}<input type="hidden" name="approve" value="1">{{end}}
+      <button class="btn primary" type="submit" {{if $.JobRunning}}disabled{{end}}>{{if .Held}}Retry update{{else if .Waiting}}Update now{{else if and .Approve .Pending}}Approve &amp; update{{else}}Update now{{end}}</button>
     </form>
     {{else}}
     <span class="badge muted" title="This container is not eligible for updates.">{{.BlockedWhy}}</span>
@@ -71,6 +71,7 @@
       <dt>Health probe</dt><dd>{{if .Policy.HealthPort}}{{if .Policy.HealthURL}}HTTP {{.Policy.HealthURL}} on{{else}}TCP{{end}} port {{.Policy.HealthPort}}{{else}}container healthcheck{{end}}</dd>
       <dt>Stop timeout</dt><dd>{{.Policy.StopTimeout}}s</dd>
       <dt>Health timeout</dt><dd>{{.Policy.HealthTimeout}}s</dd>
+      <dt>Minimum image age</dt><dd>{{if .Policy.MinAge}}{{.Policy.MinAge}}{{else}}<span class="muted">none</span>{{end}}</dd>
       <dt>Monitor only</dt><dd>{{if .Policy.MonitorOnly}}yes{{else}}no{{end}}</dd>
       <dt>Requires approval</dt><dd>{{if .Policy.Approve}}yes{{else}}no{{end}}</dd>
     </dl>

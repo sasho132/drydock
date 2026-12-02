@@ -38,6 +38,8 @@ remove_volumes: false
 # Post-update verification.
 health_timeout: 2m
 settle: 3s
+# Apply a new image only once it has been known this long, e.g. 24h or 7d.
+min_age: 0
 
 # Restore the previous container automatically when verification fails.
 rollback: true
@@ -105,3 +107,4 @@ containers:
   #   monitor_only: true
   #   schedule: "@every 24h"
   #   health_timeout: 5m
+  #   min_age: 7d
