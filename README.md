@@ -38,13 +38,16 @@ you why.
 | Capability | What it gives you |
 |---|---|
 | Verified updates | Docker healthcheck, TCP/HTTP probe, crash-loop detection |
-| Automatic rollback | Previous container restored when the new one fails |
+| Automatic rollback | Previous container restored when the new one fails; the bad image is held |
 | Manual rollback | `drydock rollback <container>` restores a previous image ID |
+| Crash-safe | Interrupted or killed updates are finished or undone at the next start |
+| Update control | Approvals, minimum image age, maintenance windows, semver tag policies |
 | Persistent history | Before/after image IDs and config snapshots in a JSON store |
 | Flexible scheduling | Global interval or cron, plus per-container schedules |
 | Dependency-aware | Links, `depends-on`, Compose `depends_on`, cycle detection |
 | Registry-aware | Multi-arch digest matching, 429 backoff, TLS verification, private auth |
 | Config as code | Strict YAML, labels, environment variables, and flags |
+| Notifications | Webhook, Slack, Discord, ntfy, and email |
 | Observability | Structured logs, Prometheus metrics, and a JSON API |
 | Embedded dashboard | Live jobs, per-container actions, and an audit trail |
 | Concurrency | Dependency levels updated in parallel, safely |
@@ -52,7 +55,7 @@ you why.
 ## Quick start
 
 ```bash
-# Build the image (or use your own published tag)
+# Build the image (no image is published; see "Using a prebuilt image")
 docker build -t drydock .
 
 docker run -d \
@@ -60,9 +63,12 @@ docker run -d \
   --restart unless-stopped \
   --stop-timeout 120 \
   --group-add 0 \
+  -p 127.0.0.1:8080:8080 \
+  -e DRYDOCK_INTERVAL=6h \
+  -e DRYDOCK_API_ENABLED=true \
+  -e DRYDOCK_UI_PASSWORD='choose-a-strong-password' \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v drydock-data:/var/lib/drydock \
-  -e DRYDOCK_INTERVAL=6h \
   drydock
 ```
 
@@ -71,30 +77,18 @@ docker run -d \
 > `--group-add "$(stat -c '%g' /var/run/docker.sock)"`. Running with
 > `--user 0:0` also works but gives up the nonroot default.
 
-Add a dashboard (see [Web dashboard](#web-dashboard)):
-
-```bash
-docker run -d --name drydock-ui \
-  --group-add 0 \
-  -p 127.0.0.1:8080:8080 \
-  -e DRYDOCK_API_ENABLED=true \
-  -e DRYDOCK_UI_PASSWORD='choose-a-strong-password' \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  -v drydock-data:/var/lib/drydock \
-  drydock
-```
-
-Open <http://localhost:8080> and sign in as `admin` with the password you
-chose (replace `choose-a-strong-password` above with a real secret).
+That is enough: every six hours Drydock checks every running container,
+updates the ones whose tag moved, and rolls back anything that fails to start.
+Open <http://localhost:8080> and sign in as `admin` with the password you chose
+(replace `choose-a-strong-password` with a real secret). Leave out the two
+`DRYDOCK_API_ENABLED`/`DRYDOCK_UI_PASSWORD` lines and `-p` to run without the
+[dashboard](#web-dashboard).
 
 For LAN access, replace `127.0.0.1` with `0.0.0.0`; if the port is reachable
 from the internet, terminate TLS in a reverse proxy and keep the container on
-`127.0.0.1`. Private images need registry credentials — see
+`127.0.0.1`. Private images need registry credentials; see
 [Private registries](#private-registries). For a server install, the
 [Compose deployment](#deploy-on-a-server) is the recommended path.
-
-That is enough: every six hours Drydock checks every running container,
-updates the ones whose tag moved, and rolls back anything that fails to start.
 
 Check what it would do first:
 
@@ -109,52 +103,27 @@ docker run --rm \
 On Linux, replace `--group-add 0` with
 `--group-add "$(stat -c '%g' /var/run/docker.sock)"`.
 
+### Without Docker
+
+With Go 1.25 or newer, install the binary and run it as a user who can reach
+the Docker socket:
+
+```bash
+go install github.com/sasho132/drydock@latest
+drydock check
+```
+
+State is kept in `$XDG_STATE_HOME/drydock/state.json`. `drydock version` reports
+a development version for binaries installed this way; `make install` from a
+clone records the real one.
+
 ## Deploy on a server
 
 The Compose file is production-shaped: nonroot user, read-only root filesystem,
 all capabilities dropped, state on a named volume, log rotation, a built-in
 healthcheck, and the dashboard bound to loopback by default.
 
-### Container healthcheck
-
-The `drydock` service defines a Docker healthcheck. Because the runtime image
-is distroless and has no shell or `curl`, the check runs the binary itself:
-
-```yaml
-healthcheck:
-  test: ["CMD", "/drydock", "healthcheck"]
-  interval: 30s
-  timeout: 10s
-  retries: 3
-  start_period: 15s
-```
-
-`drydock healthcheck` calls the local API's `/readyz` endpoint, which verifies
-that the Docker daemon is reachable. If the API is disabled, it pings the
-Docker daemon directly. It exits non-zero only when something is wrong, so
-Docker reports the container as `unhealthy`.
-
-```bash
-docker compose ps                                  # STATUS column shows healthy
-docker inspect -f '{{.State.Health.Status}}' drydock
-docker inspect -f '{{json .State.Health}}' drydock  # last probe output
-```
-
-The healthcheck is informational: Docker does not restart an unhealthy
-container. `restart: unless-stopped` still handles process exits.
-
-### 1. Push the latest changes
-
-```bash
-cd drydock
-git add .
-git commit -m "Server-ready compose, env template, image publishing"
-git push
-```
-
-`.env`, the binary, and state files are git-ignored.
-
-### 2. Install on the server
+### 1. Install on the server
 
 Prerequisites: Docker Engine + Compose plugin, Git.
 
@@ -189,7 +158,7 @@ For LAN access set `DRYDOCK_BIND=0.0.0.0` in `.env` (use a TLS reverse proxy if
 it is reachable from the internet). Sign in as `admin` with
 `DRYDOCK_UI_PASSWORD`; an empty password leaves the dashboard read-only.
 
-### 3. Update Drydock itself
+### 2. Update Drydock itself
 
 ```bash
 cd drydock
@@ -204,6 +173,34 @@ rebuilds:
 docker run --rm -v drydock-data:/data -v "$PWD":/backup busybox \
   tar czf /backup/drydock-state.tgz -C /data .
 ```
+
+### Container healthcheck
+
+The `drydock` service defines a Docker healthcheck. Because the runtime image
+is distroless and has no shell or `curl`, the check runs the binary itself:
+
+```yaml
+healthcheck:
+  test: ["CMD", "/drydock", "healthcheck"]
+  interval: 30s
+  timeout: 10s
+  retries: 3
+  start_period: 15s
+```
+
+`drydock healthcheck` calls the local API's `/readyz` endpoint, which verifies
+that the Docker daemon is reachable. If the API is disabled, it pings the
+Docker daemon directly. It exits non-zero only when something is wrong, so
+Docker reports the container as `unhealthy`.
+
+```bash
+docker compose ps                                  # STATUS column shows healthy
+docker inspect -f '{{.State.Health.Status}}' drydock
+docker inspect -f '{{json .State.Health}}' drydock  # last probe output
+```
+
+The healthcheck is informational: Docker does not restart an unhealthy
+container. `restart: unless-stopped` still handles process exits.
 
 ### Using a prebuilt image
 
@@ -436,7 +433,7 @@ secrets can stay out of the file:
 registry:
   auths:
     docker.io:
-      username: sasho1320
+      username: your-user
       password: ${DOCKERHUB_TOKEN}
 ```
 
@@ -553,11 +550,11 @@ host's `docker login`. A private image needs credentials in Drydock's config:
 registry:
   auths:
     docker.io:
-      username: sasho1320
+      username: your-user
       # Docker Hub: use a personal access token (read-only is enough)
       password: ${DOCKERHUB_TOKEN}
     ghcr.io:
-      username: sasho132
+      username: your-user
       password: ghp_...          # needs read:packages
 ```
 
@@ -657,9 +654,11 @@ api:
 What you get:
 
 - **Dashboard** — managed/pending/updated/failed/rollback counters, the
-  container table with per-container **Update**/**Approve** and **Rollback**
-  buttons, pending approvals, and recent activity. **Approve & update** applies
-  an update that `drydock.approve` would otherwise hold back. Entries recorded
+  container table with each container's state and what its next update is
+  waiting for, per-container **Update** and **Rollback** buttons, pending
+  updates with their reasons, and recent activity. **Approve & update**,
+  **Retry update**, and **Update now** apply an update that approval, a hold, a
+  minimum age, or a maintenance window would otherwise keep back. Updates found
   by monitor-only or dry-run checks are labelled instead, since nothing can be
   applied from the dashboard in those modes.
 - **Containers** — filterable list and a detail page with image IDs, repo
@@ -701,7 +700,7 @@ Enable with `--api` / `api.enabled: true`.
 | `GET` | `/v1/version` | Version/uptime |
 | `GET` | `/v1/containers` | Containers and resolved policy |
 | `GET` | `/v1/history?limit=50` | Update history |
-| `GET` | `/v1/pending` | Updates awaiting approval |
+| `GET` | `/v1/pending` | Updates found but not applied, with the reason |
 | `POST` | `/v1/check` | Run a check (synchronous) |
 | `POST` | `/v1/update` | `{"containers":["web"],"dry_run":false,"force":false}` |
 | `POST` | `/v1/rollback` | `{"container":"web"}` |
@@ -734,8 +733,6 @@ when the daemon is unreachable.
 `drydock_last_run_duration_seconds`,
 `drydock_containers_managed`, `drydock_pending_updates`,
 `drydock_build_info`.
-
-A ready-made Grafana dashboard is on the roadmap.
 
 ## How the registry check works
 
@@ -771,21 +768,19 @@ What Drydock does to reduce that risk:
   `drydock.enable=false`, and self-detection compares container IDs with the
   process hostname.
 
-Further hardening:
+The Compose file applies the rest of the usual hardening: a read-only root
+filesystem, all capabilities dropped, `no-new-privileges`, and the dashboard
+bound to loopback. With `docker run`, add the same:
 
-```yaml
-# docker-compose.yml
-services:
-  drydock:
-    image: ghcr.io/sasho132/drydock:latest
-    user: "65532:65532"
-    group_add:
-      - "${DOCKER_GID:-999}"     # group that owns /var/run/docker.sock
-    read_only: true
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - drydock-data:/var/lib/drydock
+```bash
+docker run ... \
+  --user 65532:65532 --group-add "$(stat -c '%g' /var/run/docker.sock)" \
+  --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+  drydock
 ```
+
+Set `DRYDOCK_API_TOKEN` if anything uses the JSON API to change things; without
+it those endpoints are disabled.
 
 For a stricter setup, point `DOCKER_HOST` at a read/write socket proxy
 (e.g. [`tecnativa/docker-socket-proxy`](https://github.com/Tecnativa/docker-socket-proxy)
@@ -868,13 +863,15 @@ make test                              # unit tests
 go test -run TestRun -v ./internal/engine/
 go test ./internal/registry/ -v
 make test-race
-make smoke                             # real Docker: update + rollback
+make smoke                             # real Docker: updates, rollbacks, recovery
 make docker                            # container image
 ```
 
 `make smoke` starts a temporary private registry and containers on port 5055,
-runs check → update → failed update → rollback → manual rollback, then removes
-everything. It is the best validation for changes to the update path.
+then checks a real update, an automatic and a manual rollback, holds, anonymous
+volumes, recovery after Drydock is killed mid-update, and a semver tag move,
+and removes everything. It is the best validation for changes to the update
+path.
 
 ### Test the container and Compose file
 
@@ -898,10 +895,12 @@ internal/policy/     label resolution, selection, dependency planning
 internal/docker/     Engine API: inspect, pull, recreate, rollback, verify
 internal/registry/   token auth, multi-arch manifests, retries, TLS
 internal/engine/     orchestration, history, notifications
-internal/scheduler/  global and per-container schedules
-internal/state/      atomic JSON history + snapshots + approvals
+internal/scheduler/  global and per-container schedules, wake-ups
+internal/semver/     version tags and semver policies
+internal/window/     maintenance windows
+internal/state/      atomic JSON history, snapshots, pending updates, holds
 internal/api/        HTTP API, health, Prometheus exposition
-internal/notify/     webhook, Slack, JSON sinks
+internal/notify/     webhook, Slack, Discord, ntfy, and email
 internal/metrics/    dependency-free Prometheus registry
 internal/ui/         embedded dashboard (templates + static assets)
 ```
@@ -911,10 +910,19 @@ recreate/rollback protocol.
 
 ## Limitations and roadmap
 
-Not implemented yet (honest list):
+Known limits:
+
+- Image signatures (cosign) are not verified.
+- A semver tag move is not written back to your Compose file.
+- `--rm` containers cannot be recovered after Drydock is killed mid-update.
+- The lock between processes needs Linux, macOS, or BSD, and covers only
+  processes that share a state file.
+
+Not implemented yet:
 
 - Multi-host / Swarm management
 - Image diff or changelog in notifications
+- A ready-made Grafana dashboard
 - OpenTelemetry tracing
 - Windows containers
 - Custom notification templates beyond the built-in sinks
