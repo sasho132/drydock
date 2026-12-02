@@ -36,6 +36,10 @@
         <tr><td class="mono">{{.LabelPrefix}}.health-url</td><td>HTTP path probed on the health port</td></tr>
         <tr><td class="mono">{{.LabelPrefix}}.stop-timeout</td><td>Graceful stop window in seconds or as a duration</td></tr>
         <tr><td class="mono">{{.LabelPrefix}}.rollback</td><td>Enable or disable automatic rollback</td></tr>
+        <tr><td class="mono">{{.LabelPrefix}}.semver</td><td><code>patch</code>, <code>minor</code> or <code>major</code>: move to newer version tags</td></tr>
+        <tr><td class="mono">{{.LabelPrefix}}.window</td><td>Apply updates only inside this maintenance window</td></tr>
+        <tr><td class="mono">{{.LabelPrefix}}.min-age</td><td>Wait this long after a new image is first seen</td></tr>
+        <tr><td class="mono">{{.LabelPrefix}}.no-pull</td><td>Never contact the registry; follow the tag as it is locally</td></tr>
         <tr><td class="mono">{{.LabelPrefix}}.scope</td><td>Only managed by a Drydock instance with the same scope</td></tr>
       </tbody>
     </table>

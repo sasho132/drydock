@@ -36,7 +36,7 @@
       <dt>Stability settle</dt><dd>{{.Settle}}</dd>
       <dt>Maintenance window</dt><dd>{{if .Window}}<code>{{.Window}}</code>{{else}}<span class="muted">any time</span>{{end}}</dd>
       <dt>Time zone</dt><dd>{{.TimeZone}}</dd>
-      <dt>Minimum image age</dt><dd>{{if eq .MinAge "0s"}}<span class="muted">none</span>{{else}}{{.MinAge}}{{end}}</dd>
+      <dt>Minimum image age</dt><dd>{{if .MinAge}}{{.MinAge}}{{else}}<span class="muted">none</span>{{end}}</dd>
       <dt>Automatic rollback</dt><dd>{{if .Rollback}}<span class="status ok">enabled</span>{{else}}<span class="status muted">disabled</span>{{end}}</dd>
       <dt>Cleanup old images</dt><dd>{{if .Cleanup}}yes{{else}}no{{end}} (keep {{.KeepImages}})</dd>
       <dt>Remove anon. volumes</dt><dd>{{if .RemoveVolumes}}yes{{else}}no{{end}}</dd>

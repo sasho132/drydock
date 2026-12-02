@@ -1,3 +1,13 @@
+{{define "logo"}}<svg class="logo" viewBox="0 0 64 64" width="{{.}}" height="{{.}}" aria-hidden="true">
+  <path class="logo-basin" d="M7 16V48a8 8 0 0 0 8 8H49a8 8 0 0 0 8-8V16" fill="none" stroke-width="5" stroke-linecap="round"/>
+  <rect class="logo-box" x="15" y="20" width="34" height="21" rx="3"/>
+  <path class="logo-rib" d="M23.5 24.5v12M32 24.5v12M40.5 24.5v12" stroke-width="2.2" stroke-linecap="round"/>
+  <rect class="logo-block" x="19" y="43" width="7" height="6" rx="1.2"/>
+  <rect class="logo-block" x="38" y="43" width="7" height="6" rx="1.2"/>
+</svg>{{end}}
+
+{{define "state"}}<span class="state {{stateClass .Running .Health}}"><i class="dot" aria-hidden="true"></i>{{.Status}}{{if ne .Health "none"}} · {{.Health}}{{end}}</span>{{end}}
+
 {{define "containerTable"}}
 <div class="table-wrap">
   <table class="table responsive">
@@ -6,7 +16,7 @@
         <th scope="col">Container</th>
         <th scope="col">Image</th>
         <th scope="col">State</th>
-        <th scope="col">Policy</th>
+        <th scope="col">Update</th>
         <th scope="col">Last change</th>
         <th scope="col" class="right">Actions</th>
       </tr>
@@ -16,22 +26,19 @@
       <tr>
         <td data-label="Container">
           <a class="name" href="/containers/view?name={{.Name}}">{{.Name}}</a>
-          {{if .Pinned}}<span class="badge" title="Digest-pinned: the tag can never move">pinned</span>{{end}}
         </td>
         <td data-label="Image" class="mono small">{{.Image}}</td>
-        <td data-label="State">
-          <span class="status {{if .Running}}ok{{else}}muted{{end}}">{{.Status}}</span>
-          {{if ne .Health "none"}}<span class="status {{healthClass .Health}}">{{.Health}}</span>{{end}}
-        </td>
-        <td data-label="Policy" class="chips">
-          {{if .Managed}}<span class="badge">managed</span>{{else}}<span class="badge muted">unmanaged</span>{{end}}
-          {{if .MonitorOnly}}<span class="badge warn">monitor</span>{{end}}
-          {{if .Approve}}<span class="badge info">approval</span>{{end}}
-          {{if .Held}}<span class="badge warn" title="This image failed before or was rolled back">on hold</span>{{end}}
-          {{if .Waiting}}<span class="badge info" title="Waiting for the minimum image age or the maintenance window">waiting</span>{{end}}
+        <td data-label="State">{{template "state" .}}</td>
+        <td data-label="Update" class="update-cell">
+          <div>
+          {{if not .Managed}}<span class="muted">Not managed</span>
+          {{else if .PendingReason}}<span class="badge {{reasonClass .PendingReason}}">{{reasonLabel .PendingReason}}</span>{{if .NewImage}} <span class="mono small target">→ {{.NewImage}}</span>{{end}}
+          {{else}}<span class="muted">None pending</span>{{end}}
+          </div>
+          {{if and .Managed .Hints}}<div class="hints">{{range $i, $h := .Hints}}{{if $i}} · {{end}}<span>{{$h}}</span>{{end}}</div>{{end}}
         </td>
         <td data-label="Last change" class="muted small last-change">
-          {{if .LastTime.IsZero}}<span class="muted">—</span>{{else}}<span class="status {{statusClass .LastStatus}}">{{.LastStatus}}</span> <span title="{{datetime .LastTime}}">{{ago .LastTime}}</span>{{end}}
+          {{if .LastTime.IsZero}}<span class="muted">—</span>{{else}}<span class="status {{statusClass .LastStatus}}">{{statusLabel .LastStatus}}</span> <span title="{{datetime .LastTime}}">{{ago .LastTime}}</span>{{end}}
         </td>
         <td data-label="Actions" class="right actions">
           {{if $.CanAct}}
@@ -73,15 +80,12 @@
   {{range .Pending}}
   <li>
     <div class="pending-main">
-      <a class="name" href="/containers/view?name={{.Container}}">{{.Container}}</a>
-      <span class="mono small muted">{{.Image}}</span>
-      {{if .NewImage}}<span class="mono small">→ {{.NewImage}}</span>{{end}}
-      <span class="small muted">detected {{ago .DetectedAt}}</span>
-      {{if eq .Reason "held"}}<span class="small muted">on hold: failed before or rolled back</span>{{else if eq .Reason "dependency"}}<span class="small muted">waiting for a dependency whose update failed</span>{{else if eq .Reason "min-age"}}<span class="small muted">waiting for the minimum age</span>{{else if eq .Reason "window"}}<span class="small muted">waiting for the maintenance window</span>{{end}}
+      <div class="pending-title"><a class="name" href="/containers/view?name={{.Container}}">{{.Container}}</a><span class="badge {{reasonClass .Reason}}">{{reasonLabel .Reason}}</span></div>
+      <span class="mono small muted">{{.Image}}{{if .NewImage}} <span class="target">→ {{.NewImage}}</span>{{end}}</span>
+      <span class="small muted">found {{ago .DetectedAt}}</span>
     </div>
     {{if $.CanAct}}
       {{if not .Actionable}}
-      <span class="muted small">{{if eq .Reason "monitor-only"}}monitor only{{else if eq .Reason "dry-run"}}dry run{{else}}{{.Reason}}{{end}}</span>
       {{else if $.DryRun}}
       <span class="muted small">dry run</span>
       {{else}}
@@ -98,7 +102,7 @@
   {{end}}
 </ul>
 {{else}}
-<p class="empty">Nothing awaiting approval.</p>
+<p class="empty">No updates waiting.</p>
 {{end}}
 {{end}}
 
@@ -109,7 +113,7 @@
 <ul class="timeline">
   {{range .}}
   <li class="timeline-item">
-    <span class="status {{statusClass .Status}}">{{.Status}}</span>
+    <span class="status {{statusClass .Status}}">{{statusLabel .Status}}</span>
     <div class="timeline-main">
       <div><a class="name" href="/containers/view?name={{.Container}}">{{.Container}}</a> <span class="mono small muted">{{.Image}}</span></div>
       {{if .Message}}<div class="small muted">{{.Message}}</div>{{end}}

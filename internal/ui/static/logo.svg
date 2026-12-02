@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Drydock</title>
+  <style>
+    .basin { fill: none; stroke: #0284c7; }
+    .block { fill: #0284c7; }
+    .box { fill: #0f172a; }
+    .rib { stroke: #ffffff; }
+    @media (prefers-color-scheme: dark) {
+      .basin { stroke: #38bdf8; }
+      .block { fill: #38bdf8; }
+      .box { fill: #e6edf8; }
+      .rib { stroke: #080d16; }
+    }
+  </style>
+  <path class="basin" d="M7 16V48a8 8 0 0 0 8 8H49a8 8 0 0 0 8-8V16" stroke-width="5" stroke-linecap="round"/>
+  <rect class="box" x="15" y="20" width="34" height="21" rx="3"/>
+  <path class="rib" d="M23.5 24.5v12M32 24.5v12M40.5 24.5v12" stroke-width="2.2" stroke-linecap="round"/>
+  <rect class="block" x="19" y="43" width="7" height="6" rx="1.2"/>
+  <rect class="block" x="38" y="43" width="7" height="6" rx="1.2"/>
+</svg>

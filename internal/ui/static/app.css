@@ -113,7 +113,12 @@ main.wrap { flex: 1; padding-top: 26px; padding-bottom: 56px; }
   color: var(--text); font-weight: 700; font-size: 17px; letter-spacing: -0.02em;
 }
 .brand:hover { text-decoration: none; }
-.logo { color: var(--accent); }
+.logo { flex: none; }
+.logo-basin { stroke: var(--accent); }
+.logo-block { fill: var(--accent); }
+.logo-box { fill: var(--text); }
+.logo-rib { stroke: var(--panel-solid); }
+.topbar .logo-rib { stroke: var(--bg); }
 
 .nav { display: flex; gap: 4px; flex: 1; }
 .nav a {
@@ -218,8 +223,8 @@ main.wrap { flex: 1; padding-top: 26px; padding-bottom: 56px; }
 .status {
   display: inline-block;
   white-space: nowrap;
-  font-family: var(--mono); font-size: 11.5px; font-weight: 600;
-  padding: 2px 7px; border-radius: 6px;
+  font-size: 12px; font-weight: 600;
+  padding: 2px 8px; border-radius: 6px;
   border: 1px solid transparent;
 }
 .status.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); border-color: color-mix(in srgb, var(--ok) 28%, transparent); }
@@ -227,6 +232,21 @@ main.wrap { flex: 1; padding-top: 26px; padding-bottom: 56px; }
 .status.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
 .status.info { color: var(--info); background: color-mix(in srgb, var(--info) 12%, transparent); border-color: color-mix(in srgb, var(--info) 30%, transparent); }
 .status.muted { color: var(--muted); background: color-mix(in srgb, var(--muted) 10%, transparent); border-color: var(--border); }
+
+/* One indicator for a container's state: a dot coloured by health. */
+.state { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; font-size: 13px; color: var(--text); }
+.state .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.state.ok .dot { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent); }
+.state.warn .dot { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent); }
+.state.err .dot { background: var(--err); box-shadow: 0 0 0 3px color-mix(in srgb, var(--err) 20%, transparent); }
+.state.err { color: var(--err); }
+.state.muted { color: var(--muted); }
+
+.update-cell { min-width: 190px; }
+.update-cell > div:first-child { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.hints { margin-top: 4px; font-size: 12px; color: var(--muted); }
+.hints span { white-space: nowrap; }
+.target { color: var(--text); }
 
 /* ---------- cards ---------- */
 
@@ -312,16 +332,18 @@ main.wrap { flex: 1; padding-top: 26px; padding-bottom: 56px; }
   padding: 10px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
 }
 .pending li:last-child { border-bottom: 0; }
-.pending-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pending-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.pending-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 9px; }
 .pending-main .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .timeline { list-style: none; margin: 0; padding: 8px 17px 14px; }
 .timeline-item {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  display: grid; grid-template-columns: 6.6em minmax(0, 1fr) auto;
   gap: 12px; align-items: start;
   padding: 10px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
 }
 .timeline-item:last-child { border-bottom: 0; }
+.timeline-item > .status { justify-self: start; }
 .timeline-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .timeline-main > div { overflow-wrap: anywhere; }
 
@@ -402,7 +424,7 @@ input:focus, select:focus, .btn:focus-visible, a:focus-visible {
   .facts { grid-template-columns: 1fr; }
   .facts dt { padding-bottom: 0; border-bottom: 0; }
   .facts dd { padding-top: 2px; }
-  .timeline-item { grid-template-columns: auto minmax(0, 1fr); }
+  .timeline-item { grid-template-columns: 6.6em minmax(0, 1fr); }
   .timeline-item time { grid-column: 2; }
   .search { width: 100%; }
   input[type="search"] { min-width: 0; flex: 1; }

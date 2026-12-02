@@ -101,6 +101,12 @@ func New(svc Service, cfg *config.Config, log *slog.Logger) *Server {
 		"rfc3339":     func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 		"short":       shortID,
 		"statusClass": statusClass,
+		"statusLabel": statusLabel,
+		"reasonLabel": reasonLabel,
+		"reasonClass": reasonClass,
+		"stateClass":  stateClass,
+		"duration":    humanDuration,
+		"seconds":     func(n int) string { return humanDuration(time.Duration(n) * time.Second) },
 		"healthClass": healthClass,
 		"join":        strings.Join,
 		"add":         func(a, b int) int { return a + b },
@@ -603,11 +609,18 @@ type containerRow struct {
 	Held        bool
 	// Waiting marks an update that is waiting for its minimum age or
 	// maintenance window.
-	Waiting     bool
-	Pinned      bool
-	CanUpdate   bool
-	BlockedWhy  string
-	CanRollback bool
+	Waiting bool
+	// PendingReason and NewImage describe the update found, if any.
+	PendingReason string
+	NewImage      string
+	Semver        string
+	Window        string
+	MinAge        time.Duration
+	Hints         []string
+	Pinned        bool
+	CanUpdate     bool
+	BlockedWhy    string
+	CanRollback   bool
 }
 
 type containerDetail struct {
@@ -711,7 +724,7 @@ func (s *Server) base(r *http.Request, sess *session, title, nav string) view {
 		Path:    r.URL.RequestURI(),
 
 		LabelPrefix:    s.cfg.LabelPrefix,
-		GlobalInterval: s.cfg.Interval.Duration.String(),
+		GlobalInterval: humanDuration(s.cfg.Interval.Duration),
 	}
 	v.AuthEnabled = s.cfg.API.UI.AuthEnabled()
 	v.ReadOnly = !v.AuthEnabled
@@ -749,11 +762,13 @@ func (s *Server) rows(containers []engine.ContainerView, history []state.Entry, 
 			rollback[e.Container] = true
 		}
 	}
+	found := make(map[string]state.Pending, len(pending))
 	awaiting := make(map[string]bool, len(pending))
 	held := map[string]bool{}
 	waiting := map[string]bool{}
 	for _, p := range pending {
 		awaiting[p.Container] = true
+		found[p.Container] = p
 		held[p.Container] = p.Reason == state.PendingReasonHeld
 		waiting[p.Container] = p.Reason == state.PendingReasonMinAge || p.Reason == state.PendingReasonWindow
 	}
@@ -761,24 +776,30 @@ func (s *Server) rows(containers []engine.ContainerView, history []state.Entry, 
 	for _, c := range containers {
 		canUpdate, blockedWhy := updateAvailability(c, s.cfg)
 		row := containerRow{
-			Name:        c.Name,
-			Image:       c.Image,
-			ImageID:     c.ImageID,
-			Status:      c.Status,
-			Health:      c.Health,
-			Schedule:    c.Schedule,
-			Running:     c.Running,
-			Managed:     c.Managed,
-			MonitorOnly: c.MonitorOnly,
-			Approve:     c.Approve,
-			Pending:     awaiting[c.Name],
-			Held:        held[c.Name],
-			Waiting:     waiting[c.Name],
-			Pinned:      c.Pinned,
-			CanUpdate:   canUpdate,
-			BlockedWhy:  blockedWhy,
-			CanRollback: rollback[c.Name],
+			Name:          c.Name,
+			Image:         c.Image,
+			ImageID:       c.ImageID,
+			Status:        c.Status,
+			Health:        c.Health,
+			Schedule:      c.Schedule,
+			Running:       c.Running,
+			Managed:       c.Managed,
+			MonitorOnly:   c.MonitorOnly,
+			Approve:       c.Approve,
+			Pending:       awaiting[c.Name],
+			Held:          held[c.Name],
+			Waiting:       waiting[c.Name],
+			PendingReason: found[c.Name].Reason,
+			NewImage:      found[c.Name].NewImage,
+			Semver:        c.Semver,
+			Window:        c.Window,
+			MinAge:        time.Duration(c.MinAge) * time.Second,
+			Pinned:        c.Pinned,
+			CanUpdate:     canUpdate,
+			BlockedWhy:    blockedWhy,
+			CanRollback:   rollback[c.Name],
 		}
+		row.Hints = policyHints(row)
 		if e, ok := last[c.Name]; ok {
 			row.LastStatus = string(e.Status)
 			row.LastTime = e.Time
@@ -886,7 +907,7 @@ func filterRows(rows []containerRow, q string) []containerRow {
 func buildSettings(cfg *config.Config) *settingsView {
 	ui := cfg.API.UI
 	s := &settingsView{
-		Interval:       cfg.Interval.Duration.String(),
+		Interval:       humanDuration(cfg.Interval.Duration),
 		Schedule:       cfg.Schedule,
 		Scope:          cfg.Scope,
 		StateFile:      cfg.StateFile,
@@ -902,10 +923,10 @@ func buildSettings(cfg *config.Config) *settingsView {
 		MonitorOnly:    cfg.MonitorOnly,
 		IncludeStopped: cfg.IncludeStopped,
 		RemoveVolumes:  cfg.RemoveVolumes,
-		StopTimeout:    cfg.StopTimeout.Duration.String(),
-		HealthTimeout:  cfg.HealthTimeout.Duration.String(),
-		Settle:         cfg.Settle.Duration.String(),
-		MinAge:         cfg.MinAge.Duration.String(),
+		StopTimeout:    humanDuration(cfg.StopTimeout.Duration),
+		HealthTimeout:  humanDuration(cfg.HealthTimeout.Duration),
+		Settle:         humanDuration(cfg.Settle.Duration),
+		MinAge:         optionalDuration(cfg.MinAge.Duration),
 		Window:         cfg.Window,
 		TimeZone:       time.Now().Format("MST (-07:00)"),
 		APITokenSet:    cfg.API.Token != "",
@@ -1054,6 +1075,14 @@ func humanAgo(t time.Time) string {
 	default:
 		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
 	}
+}
+
+// optionalDuration is empty for a setting that is off.
+func optionalDuration(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	return humanDuration(d)
 }
 
 func shortID(id string) string {
