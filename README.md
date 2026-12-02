@@ -75,7 +75,8 @@ services:
     environment:
       DRYDOCK_INTERVAL: 6h
       DRYDOCK_API_ENABLED: "true"
-      DRYDOCK_UI_PASSWORD: choose-a-strong-password
+      # Read from .env; Compose refuses to start while it is unset.
+      DRYDOCK_UI_PASSWORD: ${DRYDOCK_UI_PASSWORD:?set DRYDOCK_UI_PASSWORD in .env}
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
@@ -86,8 +87,16 @@ volumes:
   drydock-data:
 ```
 
-Replace `choose-a-strong-password` and, on Linux, the group number. Then see
-what Drydock would do, without changing anything, and start it:
+On Linux, replace the group number. Put the dashboard password in a `.env` file
+beside it, which Compose reads automatically and which only you can read:
+
+```bash
+echo "DRYDOCK_UI_PASSWORD=$(openssl rand -base64 24)" > .env
+chmod 600 .env
+cat .env        # note the password
+```
+
+Then see what Drydock would do, without changing anything, and start it:
 
 ```bash
 docker compose run --rm drydock check
@@ -96,9 +105,9 @@ docker compose up -d
 
 That is enough: every six hours Drydock checks every running container,
 updates the ones whose tag moved, and rolls back anything that fails to start.
-Open <http://localhost:8080> and sign in as `admin` with your password. Leave
-out `DRYDOCK_API_ENABLED`, `DRYDOCK_UI_PASSWORD`, and `ports` to run without the
-[dashboard](#web-dashboard).
+Open <http://localhost:8080> and sign in as `admin` with the password from
+`.env`. Leave out `DRYDOCK_API_ENABLED`, `DRYDOCK_UI_PASSWORD`, `ports`, and the
+`.env` file to run without the [dashboard](#web-dashboard).
 
 For LAN access, change `127.0.0.1` to `0.0.0.0`; if the port is reachable from
 the internet, terminate TLS in a reverse proxy and keep `127.0.0.1`. Private
