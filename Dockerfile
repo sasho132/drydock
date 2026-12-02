@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1
 
-FROM golang:1.25-alpine AS build
+# The build stage runs on the machine's own platform and cross-compiles for the
+# target, so a multi-platform build needs no emulation for Go.
+FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
 
 WORKDIR /src
 
