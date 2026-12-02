@@ -653,3 +653,21 @@ func TestHintsDoNotRepeatTheBadge(t *testing.T) {
 		t.Errorf("hints = %q", got)
 	}
 }
+
+func TestContainerTableHasNoImageColumn(t *testing.T) {
+	s, _ := testServer(t, "secret")
+	for _, page := range []string{"/", "/containers"} {
+		req := httptest.NewRequest(http.MethodGet, page, nil)
+		req.AddCookie(sessionFor(s, "t"))
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		body := rec.Body.String()
+		if strings.Contains(body, `<th scope="col">Image</th>`) || strings.Contains(body, `data-label="Image"`) {
+			t.Errorf("%s still has an image column", page)
+		}
+		// The image stays one hover away, on the container's name.
+		if !strings.Contains(body, `href="/containers/view?name=web" title="app:latest"`) {
+			t.Errorf("%s does not show the image on the name", page)
+		}
+	}
+}

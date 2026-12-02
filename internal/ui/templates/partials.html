@@ -14,7 +14,6 @@
     <thead>
       <tr>
         <th scope="col">Container</th>
-        <th scope="col">Image</th>
         <th scope="col">State</th>
         <th scope="col">Update</th>
         <th scope="col">Last change</th>
@@ -25,9 +24,8 @@
       {{range .Containers}}
       <tr>
         <td data-label="Container">
-          <a class="name" href="/containers/view?name={{.Name}}">{{.Name}}</a>
+          <a class="name" href="/containers/view?name={{.Name}}" title="{{.Image}}">{{.Name}}</a>
         </td>
-        <td data-label="Image" class="mono small">{{.Image}}</td>
         <td data-label="State">{{template "state" .}}</td>
         <td data-label="Update" class="update-cell">
           <div>
@@ -67,7 +65,7 @@
         </td>
       </tr>
       {{else}}
-      <tr><td colspan="6" class="empty">No containers match.</td></tr>
+      <tr><td colspan="5" class="empty">No containers match.</td></tr>
       {{end}}
     </tbody>
   </table>
