@@ -155,8 +155,8 @@ Two digests matter for a tag:
 - the **platform manifest digest**, which is what the container's architecture
   actually runs.
 
-Drydock compares local `RepoDigests` against both. Watchtower compares only the
-top-level digest, which produces false positives (and unnecessary pulls) when a
+Drydock compares local `RepoDigests` against both. Comparing only the
+top-level digest produces false positives (and unnecessary pulls) when a
 registry's index and platform manifests disagree.
 
 Pinned references (`repo@sha256:...`) can never move, so they are skipped
