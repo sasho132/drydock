@@ -66,24 +66,37 @@ func TestWebhookPayload(t *testing.T) {
 
 func TestSlackPayload(t *testing.T) {
 	url, got := endpoint(t, 200)
-	New([]config.Notification{{Type: "slack", URL: url}}, quiet).Send(context.Background(), report())
+	r := report()
+	r.Results = append(r.Results, Result{Container: "<!channel>", Image: "a&b", Status: "failed", Message: "x <@U1> y"})
+	New([]config.Notification{{Type: "slack", URL: url}}, quiet).Send(context.Background(), r)
 	if len(*got) != 1 {
 		t.Fatalf("%d requests", len(*got))
 	}
-	text, _ := (*got)[0].body["text"].(string)
-	for _, want := range []string{"1 updated, 1 failed, 1 rolled back, 2 pending", "db (db:latest): failed - no space left"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("text %q lacks %q", text, want)
-		}
+	body := (*got)[0].body
+	if body["text"] != "*Drydock* · 1 failed · 1 rolled back · 1 updated · 2 waiting" {
+		t.Errorf("text = %q", body["text"])
 	}
-	if blocks, _ := (*got)[0].body["blocks"].([]any); len(blocks) != 2 {
-		t.Errorf("blocks = %v", blocks)
+	att := body["attachments"].([]any)[0].(map[string]any)
+	text, _ := att["text"].(string)
+	want := "*Failed (2)*\n`db` · `db:latest`\n└ no space left\n`&lt;!channel&gt;` · `a&amp;b`\n└ x &lt;@U1&gt; y\n\n*Updated (1)*\n`web` · `app:latest`"
+	if text != want {
+		t.Errorf("text =\n%s\nwant\n%s", text, want)
+	}
+	if att["color"] != "#E5484D" || !strings.HasPrefix(att["footer"].(string), "Drydock ") {
+		t.Errorf("attachment = %v", att)
 	}
 }
 
-func TestSummaryMentionsDryRun(t *testing.T) {
-	if got := (Report{DryRun: true}).Summary(); got != "drydock: 0 updated, 0 failed, dry run" {
-		t.Errorf("summary = %q", got)
+func TestSummary(t *testing.T) {
+	for r, want := range map[*Report]string{
+		{DryRun: true}:                         "Drydock: Everything up to date (dry run)",
+		{Updated: 2, Pending: 1}:               "Drydock: 2 updated · 1 waiting",
+		{RolledBack: 1, Manual: true}:          "Drydock: 1 rolled back on request",
+		{Failed: 1, RolledBack: 2, Updated: 3}: "Drydock: 1 failed · 2 rolled back · 3 updated",
+	} {
+		if got := r.Summary(); got != want {
+			t.Errorf("summary = %q, want %q", got, want)
+		}
 	}
 }
 
@@ -153,43 +166,61 @@ func TestDisabled(t *testing.T) {
 	}
 }
 
-func TestTextFitsSlackAndKeepsFailures(t *testing.T) {
-	r := Report{Duration: "1s", Failed: 1, RolledBack: 1}
+func TestTextFitsAndKeepsFailures(t *testing.T) {
+	r := Report{Duration: "1s", Failed: 1, RolledBack: 1, Updated: 200}
 	for range 200 {
-		r.Results = append(r.Results, Result{Container: "up-to-date", Image: "registry.example.com/team/app:latest", Status: "up_to_date"})
+		r.Results = append(r.Results, Result{Container: "fresh", Image: "registry.example.com/team/app:latest", Status: "updated"})
 	}
 	r.Results = append(r.Results,
 		Result{Container: "undone", Image: "app", Status: "rolled_back"},
 		Result{Container: "broken", Image: "app", Status: "failed", Message: strings.Repeat("é", 5000)})
-	text := r.Text()
-	if len(text) > slackLimit || !utf8.ValidString(text) {
-		t.Fatalf("length = %d, valid = %v", len(text), utf8.ValidString(text))
+	for _, limit := range []int{ntfyLimit, slackLimit, discordDescriptionLimit} {
+		for name, text := range map[string]string{"plain": r.Text(limit), "slack": r.layout(slackStyle, limit), "discord": r.layout(discordStyle, limit)} {
+			if len(text) > limit || !utf8.ValidString(text) {
+				t.Fatalf("%s/%d: length = %d, valid = %v", name, limit, len(text), utf8.ValidString(text))
+			}
+			broken, undone, fresh := strings.Index(text, "broken"), strings.Index(text, "undone"), strings.Index(text, "fresh")
+			if broken < 0 || broken > undone || undone > fresh {
+				t.Errorf("%s/%d: failures must come first: %.300s", name, limit, text)
+			}
+			// Every container is either listed or counted.
+			listed := strings.Count(text, "fresh")
+			if want := fmt.Sprintf("… and %d more", 200-listed); !strings.HasSuffix(text, want) {
+				t.Errorf("%s/%d: text ends %q, want %q", name, limit, text[len(text)-40:], want)
+			}
+		}
 	}
-	broken, undone, ok := strings.Index(text, "broken"), strings.Index(text, "undone"), strings.Index(text, "up-to-date")
-	if broken < 0 || broken > undone || undone > ok {
-		t.Errorf("failures must come first: %s", text)
-	}
-	// Every container is either listed or counted.
-	listed := strings.Count(text, "\n  - ")
-	if want := fmt.Sprintf("\n  ... and %d more", len(r.Results)-listed); !strings.HasSuffix(text, want) {
-		t.Errorf("text ends %q, want %q", text[len(text)-40:], want)
-	}
-	if r.Results[0].Container != "up-to-date" {
+	if r.Results[0].Container != "fresh" {
 		t.Error("Text must not reorder the report")
 	}
 }
 
 func TestTextIsCompleteWhenItFits(t *testing.T) {
 	// Every size up to and past the limit: never too long, never a needless cut.
+	item := len(plainStyle.item(Result{Container: "web", Image: "app:latest"})) + 1
 	for n := range 120 {
 		r := Report{Duration: "1s"}
 		for range n {
-			r.Results = append(r.Results, Result{Container: "web", Image: "app:latest", Status: "up_to_date"})
+			r.Results = append(r.Results, Result{Container: "web", Image: "app:latest", Status: "updated"})
 		}
-		text := r.Text()
-		full := len(r.Summary()+" in 1s") + n*len("\n  - web (app:latest): up_to_date")
-		if len(text) > slackLimit || strings.Contains(text, " more") != (full > slackLimit) {
+		text := r.Text(ntfyLimit)
+		full := len("Updated (n)\n") + n*item
+		if len(text) > ntfyLimit || strings.Contains(text, " more") != (full > ntfyLimit-moreReserve) {
 			t.Fatalf("%d results: length %d, full %d", n, len(text), full)
 		}
+	}
+}
+
+func TestPlainText(t *testing.T) {
+	r := Report{UpToDate: 3, Results: []Result{
+		{Container: "web", Image: "nginx:1", Status: "pending", Message: "update available (too new: 2h of 24h)"},
+		{Container: "db", Image: "postgres:16", Status: "updated", OldImageID: "sha256:aaaaaaaaaaaaaaaa", NewImageID: "sha256:bbbbbbbbbbbbbbbb"},
+	}}
+	want := "Updated (1)\n  • db · postgres:16\n    aaaaaaaaaaaa → bbbbbbbbbbbb\n\nWaiting (1)\n  • web · nginx:1\n    too new: 2h of 24h\n\nUp to date: 3"
+	if got := r.Text(ntfyLimit); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if got := (Report{}).Text(ntfyLimit); got != "Nothing to report." {
+		t.Errorf("empty = %q", got)
 	}
 }

@@ -9,27 +9,19 @@ import (
 	"errors"
 	"fmt"
 	"mime"
-	"mime/quotedprintable"
 	"net"
 	"net/http"
 	"net/mail"
 	"net/smtp"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/sasho132/drydock/internal/config"
 	"github.com/sasho132/drydock/internal/version"
 )
 
-// Message size limits of the services, in bytes (Discord counts characters,
-// so bytes err on the safe side).
-const (
-	slackLimit   = 3000 // text of a section block
-	discordLimit = 2000 // content of a webhook message
-	ntfyLimit    = 4096 // longer messages become attachments
-	emailLimit   = 1 << 20
-)
+// ntfyLimit is ntfy's message size in bytes; longer ones become attachments.
+const ntfyLimit = 4096
 
 // post sends body to cfg.URL with the sink's own headers applied last.
 func (d *Dispatcher) post(ctx context.Context, cfg config.Notification, body []byte, contentType string, headers map[string]string) error {
@@ -64,37 +56,35 @@ func postJSON(ctx context.Context, d *Dispatcher, cfg config.Notification, paylo
 	return d.post(ctx, cfg, body, "application/json", nil)
 }
 
-func (d *Dispatcher) sendSlack(ctx context.Context, cfg config.Notification, r Report) error {
-	text := r.textWithin(slackLimit)
-	return postJSON(ctx, d, cfg, map[string]any{
-		"text": text,
-		"blocks": []map[string]any{
-			{"type": "section", "text": map[string]string{"type": "mrkdwn", "text": "*" + r.Summary() + "*"}},
-			{"type": "section", "text": map[string]string{"type": "plain_text", "text": text}},
-		},
-	})
-}
-
-func (d *Dispatcher) sendDiscord(ctx context.Context, cfg config.Notification, r Report) error {
-	return postJSON(ctx, d, cfg, map[string]any{
-		"content": r.textWithin(discordLimit),
-		// Container names must never ping anyone.
-		"allowed_mentions": map[string]any{"parse": []string{}},
-	})
-}
-
 // sendNtfy publishes to an ntfy topic URL such as https://ntfy.sh/my-topic.
-// Failures get a high priority so they stand out on phones.
+// The title sums the run up; the body lists containers by outcome as plain
+// text, which is what phones show. Failures get a high priority so they stand
+// out, and the tag's emoji shows the worst outcome.
 func (d *Dispatcher) sendNtfy(ctx context.Context, cfg config.Notification, r Report) error {
-	priority, tags := "default", "white_check_mark"
+	priority := "default"
 	if r.failed() {
-		priority, tags = "high", "warning"
+		priority = "high"
 	}
-	return d.post(ctx, cfg, []byte(r.textWithin(ntfyLimit)), "text/plain; charset=utf-8", map[string]string{
+	return d.post(ctx, cfg, []byte(r.Text(ntfyLimit)), "text/plain; charset=utf-8", map[string]string{
 		"Title":    mime.BEncoding.Encode("utf-8", r.Summary()),
 		"Priority": priority,
-		"Tags":     tags,
+		"Tags":     r.ntfyTag(),
 	})
+}
+
+// ntfyTag is an emoji name ntfy shows before the title.
+func (r Report) ntfyTag() string {
+	switch {
+	case r.Failed > 0:
+		return "rotating_light"
+	case r.RolledBack > 0:
+		return "leftwards_arrow_with_hook"
+	case r.Updated > 0:
+		return "white_check_mark"
+	case r.Pending > 0:
+		return "hourglass_flowing_sand"
+	}
+	return "zzz"
 }
 
 // sendEmail delivers the report over SMTP. smtps:// uses TLS from the start;
@@ -190,23 +180,6 @@ func addresses(cfg config.Notification) (*mail.Address, []*mail.Address, error) 
 		to = append(to, a)
 	}
 	return from, to, nil
-}
-
-func message(from *mail.Address, to []*mail.Address, r Report) []byte {
-	var rcpts []string
-	for _, a := range to {
-		rcpts = append(rcpts, a.String())
-	}
-	var b bytes.Buffer
-	fmt.Fprintf(&b, "From: %s\r\n", from)
-	fmt.Fprintf(&b, "To: %s\r\n", strings.Join(rcpts, ", "))
-	fmt.Fprintf(&b, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", r.Summary()))
-	fmt.Fprintf(&b, "Date: %s\r\n", time.Now().Format(time.RFC1123Z))
-	b.WriteString("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
-	qp := quotedprintable.NewWriter(&b)
-	_, _ = qp.Write([]byte(strings.ReplaceAll(r.textWithin(emailLimit), "\n", "\r\n")))
-	_ = qp.Close()
-	return b.Bytes()
 }
 
 // certPool is nil (the system roots) outside tests.
