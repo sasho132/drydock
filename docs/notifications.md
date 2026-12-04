@@ -78,8 +78,28 @@ Several services can be listed under `notifications:` at once.
        events: [failure, rollback, update]
    ```
 
-Messages are cut to Discord's 2000 characters, failures first, and never
-mention or ping anyone.
+Each run arrives as one message: a summary line (which is also what phone
+notifications show) and a card coloured by the worst outcome, red for
+failures, amber for rollbacks, green for updates and blue for updates still
+waiting. The card lists containers under **Failed**, **Rolled back**,
+**Updated** and **Waiting**, with the reason under each one that did not
+update, and counts the ones already up to date:
+
+```text
+Drydock · 1 failed · 2 updated
+
+Failed (1)
+beszel-agent · henrygd/beszel-agent:latest
+└ registry check: registry docker.io denied access to henrygd/beszel-agent …
+
+Updated (2)
+jellyfin · jellyfin/jellyfin:latest · 4f1c2a9be3d0 → 9a7e01c44b12
+uptime-kuma · louislam/uptime-kuma:1 · 1b2c3d4e5f60 → 77aa88bb99cc
+
+Up to date: 14
+```
+
+Long runs end with "… and N more". Messages never mention or ping anyone.
 
 ## Slack
 

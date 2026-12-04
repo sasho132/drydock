@@ -25,10 +25,9 @@ import (
 // Message size limits of the services, in bytes (Discord counts characters,
 // so bytes err on the safe side).
 const (
-	slackLimit   = 3000 // text of a section block
-	discordLimit = 2000 // content of a webhook message
-	ntfyLimit    = 4096 // longer messages become attachments
-	emailLimit   = 1 << 20
+	slackLimit = 3000 // text of a section block
+	ntfyLimit  = 4096 // longer messages become attachments
+	emailLimit = 1 << 20
 )
 
 // post sends body to cfg.URL with the sink's own headers applied last.
@@ -72,14 +71,6 @@ func (d *Dispatcher) sendSlack(ctx context.Context, cfg config.Notification, r R
 			{"type": "section", "text": map[string]string{"type": "mrkdwn", "text": "*" + r.Summary() + "*"}},
 			{"type": "section", "text": map[string]string{"type": "plain_text", "text": text}},
 		},
-	})
-}
-
-func (d *Dispatcher) sendDiscord(ctx context.Context, cfg config.Notification, r Report) error {
-	return postJSON(ctx, d, cfg, map[string]any{
-		"content": r.textWithin(discordLimit),
-		// Container names must never ping anyone.
-		"allowed_mentions": map[string]any{"parse": []string{}},
 	})
 }
 

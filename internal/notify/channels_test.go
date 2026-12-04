@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"mime"
 	"mime/quotedprintable"
@@ -15,6 +16,7 @@ import (
 	"net/textproto"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/sasho132/drydock/internal/config"
@@ -31,16 +33,62 @@ func bigReport(n int) Report {
 
 func TestDiscordPayload(t *testing.T) {
 	url, got := endpoint(t, http.StatusNoContent)
-	New([]config.Notification{{Type: "discord", URL: url}}, quiet).Send(context.Background(), bigReport(200))
+	r := bigReport(200)
+	r.StartedAt = time.Date(2026, 12, 4, 3, 0, 0, 0, time.UTC)
+	for i := range 300 {
+		r.Results = append(r.Results, Result{Container: fmt.Sprintf("app_%d", i), Image: "registry.example.com/app:latest", Status: "updated",
+			OldImageID: "sha256:0123456789abcdef", NewImageID: "sha256:fedcba9876543210"})
+	}
+	r.Updated, r.UpToDate = 300, 200
+	New([]config.Notification{{Type: "discord", URL: url}}, quiet).Send(context.Background(), r)
 	if len(*got) != 1 {
 		t.Fatalf("%d requests", len(*got))
 	}
-	content, _ := (*got)[0].body["content"].(string)
-	if utf8.RuneCountInString(content) > discordLimit || !strings.Contains(content, "broken") {
-		t.Errorf("content (%d chars) = %.80q", utf8.RuneCountInString(content), content)
+	body := (*got)[0].body
+	content, _ := body["content"].(string)
+	if content != "**Drydock** · 1 failed · 300 updated" {
+		t.Errorf("content = %q", content)
 	}
-	if m, _ := (*got)[0].body["allowed_mentions"].(map[string]any); m == nil || len(m["parse"].([]any)) != 0 {
-		t.Errorf("mentions must be disabled: %v", (*got)[0].body["allowed_mentions"])
+	embeds, _ := body["embeds"].([]any)
+	if len(embeds) != 1 {
+		t.Fatalf("embeds = %v", body["embeds"])
+	}
+	e := embeds[0].(map[string]any)
+	desc, _ := e["description"].(string)
+	if utf8.RuneCountInString(desc) > discordDescriptionLimit || len(desc) > discordDescriptionLimit {
+		t.Errorf("description is %d bytes", len(desc))
+	}
+	for _, want := range []string{"**Failed (1)**\n`broken` · `app`\n└ boom", "**Updated (300)**", "`0123456789ab → fedcba987654`", "… and ", "more\n\nUp to date: 200"} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("description lacks %q:\n%s", want, desc)
+		}
+	}
+	if e["color"] != float64(colourFailed) || e["timestamp"] != "2026-12-04T03:00:00Z" {
+		t.Errorf("color = %v, timestamp = %v", e["color"], e["timestamp"])
+	}
+	if m, _ := body["allowed_mentions"].(map[string]any); m == nil || len(m["parse"].([]any)) != 0 {
+		t.Errorf("mentions must be disabled: %v", body["allowed_mentions"])
+	}
+}
+
+func TestDiscordDescription(t *testing.T) {
+	r := Report{UpToDate: 3, Pending: 1, Updated: 1, Results: []Result{
+		{Container: "web_1", Image: "nginx:1", Status: "pending", Message: "update available (too new: 2h < 24h)"},
+		{Container: "db", Image: "postgres:16", Status: "updated"},
+		{Container: "x", Image: "y", Status: "up_to_date"},
+	}}
+	want := "**Updated (1)**\n`db` · `postgres:16`\n\n**Waiting (1)**\n`web_1` · `nginx:1`\n└ too new: 2h < 24h\n\nUp to date: 3"
+	if got := r.discordDescription(discordDescriptionLimit); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if got := (Report{UpToDate: 4}).headline(); got != "**Drydock** · everything up to date" {
+		t.Errorf("headline = %q", got)
+	}
+	if got := (Report{RolledBack: 1, Manual: true, DryRun: true}).colour(); got != colourRolledBack {
+		t.Errorf("colour = %x", got)
+	}
+	if got := escapeMarkdown("a_b *c* `d` > e"); got != `a\_b \*c\* 'd' \> e` {
+		t.Errorf("escape = %q", got)
 	}
 }
 
