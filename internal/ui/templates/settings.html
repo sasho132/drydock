@@ -63,6 +63,7 @@
       <dt>API bearer token</dt><dd>{{if .APITokenSet}}<span class="status ok">set</span>{{else}}<span class="muted">not set</span>{{end}}</dd>
       <dt>Dashboard</dt><dd>{{if .UIEnabled}}enabled{{else}}disabled{{end}}</dd>
       <dt>Dashboard login</dt><dd>{{if .UIAuth}}<span class="status ok">required</span> ({{.UIUser}}){{else}}<span class="status warn">read-only</span>{{end}}</dd>
+      <dt>Last change shown</dt><dd>{{.LastChange}}</dd>
       <dt>Metrics</dt><dd><a href="/metrics">/metrics</a></dd>
       <dt>JSON API</dt><dd><a href="/v1/containers">/v1/containers</a></dd>
     </dl>

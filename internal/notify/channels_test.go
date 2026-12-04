@@ -299,9 +299,28 @@ func TestEmailHeadersCannotBeInjected(t *testing.T) {
 		t.Fatal(err)
 	}
 	msg := string(message(from, to, r))
-	head, _, _ := strings.Cut(msg, "\r\n\r\n")
-	if strings.Contains(strings.ToLower(head), "bcc") {
-		t.Errorf("header injected: %q", head)
+	// Neither the message nor any part may gain a Bcc header. (Text in a part's
+	// body is harmless, and so is "bcc" inside the random boundary.)
+	head, body, _ := strings.Cut(msg, "\r\n\r\n")
+	for line := range strings.SplitSeq(head, "\r\n") {
+		if strings.HasPrefix(strings.ToLower(line), "bcc:") {
+			t.Errorf("header injected: %q", line)
+		}
+	}
+	_, params, err := mime.ParseMediaType(textproto.MIMEHeader(parseHeader(strings.ReplaceAll(head, "\r\n", "\n"))).Get("Content-Type"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mr := multipart.NewReader(strings.NewReader(body), params["boundary"])
+	parts := 0
+	for p, err := mr.NextRawPart(); err == nil; p, err = mr.NextRawPart() {
+		parts++
+		if p.Header.Get("Bcc") != "" {
+			t.Errorf("part header injected: %v", p.Header)
+		}
+	}
+	if parts != 2 {
+		t.Errorf("%d parts", parts)
 	}
 	if sc := bufio.NewScanner(strings.NewReader(msg)); !sc.Scan() || !strings.HasPrefix(sc.Text(), "From: ") {
 		t.Error("message does not start with headers")

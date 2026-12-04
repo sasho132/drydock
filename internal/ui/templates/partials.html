@@ -16,7 +16,12 @@
         <th scope="col">Container</th>
         <th scope="col">State</th>
         <th scope="col">Update</th>
-        <th scope="col">Last change</th>
+        <th scope="col">Last change{{if and $.CanAct (anyLastChange .Containers)}}
+          <form method="post" action="/actions/clear" class="inline">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <input type="hidden" name="next" value="{{$.Path}}">
+            <button class="link-btn" type="submit" title="Clear every last change. The history is kept." data-confirm="Clear the last change of every container? The history is kept.">Clear all</button>
+          </form>{{end}}</th>
         <th scope="col" class="right">Actions</th>
       </tr>
     </thead>
@@ -36,7 +41,14 @@
           {{if and .Managed .Hints}}<div class="hints">{{range $i, $h := .Hints}}{{if $i}} · {{end}}<span>{{$h}}</span>{{end}}</div>{{end}}
         </td>
         <td data-label="Last change" class="muted small last-change">
-          {{if .LastTime.IsZero}}<span class="muted">—</span>{{else}}<span class="status {{statusClass .LastStatus}}">{{statusLabel .LastStatus}}</span> <span title="{{datetime .LastTime}}">{{ago .LastTime}}</span>{{end}}
+          {{if .LastTime.IsZero}}<span class="muted">—</span>{{else}}<span class="status {{statusClass .LastStatus}}">{{statusLabel .LastStatus}}</span> <span title="{{datetime .LastTime}}">{{ago .LastTime}}</span>
+          {{- if $.CanAct}}
+          <form method="post" action="/actions/clear" class="inline">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <input type="hidden" name="container" value="{{.Name}}">
+            <input type="hidden" name="next" value="{{$.Path}}">
+            <button class="clear-x" type="submit" title="Clear. The history is kept." aria-label="Clear the last change of {{.Name}}">×</button>
+          </form>{{end}}{{end}}
         </td>
         <td data-label="Actions" class="right actions">
           {{if $.CanAct}}

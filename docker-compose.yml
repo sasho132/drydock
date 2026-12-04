@@ -61,6 +61,8 @@ services:
       DRYDOCK_UI_USERNAME: ${DRYDOCK_UI_USERNAME:-admin}
       # Empty password = read-only dashboard. Set it to enable update/rollback.
       DRYDOCK_UI_PASSWORD: ${DRYDOCK_UI_PASSWORD:-}
+      # Hide a container's "Last change" once it is this old, e.g. 7d.
+      DRYDOCK_UI_LAST_CHANGE_FOR: ${DRYDOCK_UI_LAST_CHANGE_FOR:-}
       DRYDOCK_API_TOKEN: ${DRYDOCK_API_TOKEN:-}
       DRYDOCK_REGISTRY_INSECURE_SKIP_VERIFY: ${DRYDOCK_REGISTRY_INSECURE_SKIP_VERIFY:-false}
 

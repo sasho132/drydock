@@ -111,6 +111,9 @@ type Data struct {
 	Pending   map[string]Pending  `json:"pending"`
 	Held      map[string][]Hold   `json:"held,omitempty"`
 	Stopping  map[string]Stop     `json:"stopping,omitempty"`
+	// Cleared is when the dashboard's last change was cleared, per container.
+	// Results up to that time are hidden there but kept in the history.
+	Cleared map[string]time.Time `json:"cleared,omitempty"`
 }
 
 // Store is a concurrency-safe handle to the state file. Every method works on
@@ -165,7 +168,51 @@ func (s *Store) Append(e Entry) error {
 	}
 	s.data.History = append(s.data.History, e)
 	s.data.History = trim(s.data.History, maxHistory, maxRollbackPoints)
+	// A newer result shows again; the mark is no longer needed.
+	if t, ok := s.data.Cleared[e.Container]; ok && e.Time.After(t) {
+		delete(s.data.Cleared, e.Container)
+	}
 	return s.saveLocked()
+}
+
+// ClearLastChange hides the current last change of the named containers, or
+// of every container in the history when none are named. The history itself
+// is kept.
+func (s *Store) ClearLastChange(containers ...string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.refreshLocked(); err != nil {
+		return err
+	}
+	if len(containers) == 0 {
+		seen := map[string]bool{}
+		for _, e := range s.data.History {
+			if !seen[e.Container] {
+				seen[e.Container] = true
+				containers = append(containers, e.Container)
+			}
+		}
+	}
+	if s.data.Cleared == nil {
+		s.data.Cleared = map[string]time.Time{}
+	}
+	now := time.Now().UTC()
+	for _, c := range containers {
+		s.data.Cleared[c] = now
+	}
+	return s.saveLocked()
+}
+
+// LastChangeCleared returns when each container's last change was cleared.
+func (s *Store) LastChangeCleared() map[string]time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = s.refreshLocked() // on error, answer from memory
+	out := make(map[string]time.Time, len(s.data.Cleared))
+	for k, v := range s.data.Cleared {
+		out[k] = v
+	}
+	return out
 }
 
 // History returns up to limit entries, newest first. A limit <= 0 returns all.

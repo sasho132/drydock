@@ -115,3 +115,43 @@ func TestPendingActionable(t *testing.T) {
 		}
 	}
 }
+
+func TestClearLastChange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().UTC().Add(-time.Hour)
+	for _, c := range []string{"web", "db", "web"} {
+		if err := s.Append(Entry{Time: old, Container: c, Status: StatusUpdated}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.ClearLastChange("web"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.LastChangeCleared(); len(got) != 1 || got["web"].Before(old) {
+		t.Fatalf("cleared = %v", got)
+	}
+	if err := s.ClearLastChange(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.LastChangeCleared(); len(got) != 2 {
+		t.Fatalf("after clearing all and reopening = %v", got)
+	}
+	if len(reopened.History(0)) != 3 {
+		t.Error("clearing must keep the history")
+	}
+	// A newer result shows again, so its mark goes.
+	if err := reopened.Append(Entry{Container: "db", Status: StatusFailed}); err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.LastChangeCleared(); len(got) != 1 || got["db"] != (time.Time{}) {
+		t.Errorf("after a new result = %v", got)
+	}
+}
