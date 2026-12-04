@@ -122,7 +122,10 @@ Long runs end with "… and N more". Messages never mention or ping anyone.
        events: [failure, rollback, update]
    ```
 
-Messages are cut to Slack's 3000 characters, failures first.
+Messages look like the Discord ones: a summary line and a coloured card with
+a section per outcome. They also work on Slack-compatible servers such as
+Mattermost and Rocket.Chat. Container names and errors can never mention or
+ping anyone.
 
 ## ntfy
 
@@ -137,7 +140,23 @@ notifications:
     events: [failure, rollback, update]
 ```
 
-Failures arrive with high priority. For a protected topic or your own ntfy
+The title sums the run up, such as `Drydock: 1 failed · 2 updated`, and the
+message lists the containers by outcome:
+
+```text
+Failed (1)
+  • beszel-agent · henrygd/beszel-agent:latest
+    registry check: registry docker.io denied access to henrygd/beszel-agent …
+
+Updated (2)
+  • jellyfin · jellyfin/jellyfin:latest
+    4f1c2a9be3d0 → 9a7e01c44b12
+
+Up to date: 14
+```
+
+Failures and rollbacks arrive with high priority, and the icon shows the worst
+outcome: 🚨 failed, ↩️ rolled back, ✅ updated, ⏳ waiting. For a protected topic or your own ntfy
 server, add an access token: put `NTFY_TOKEN=tk_...` in `.env`, list
 `NTFY_TOKEN: ${NTFY_TOKEN:-}` in the override file, and add:
 
@@ -168,6 +187,10 @@ notifications:
   certificate is checked.
 - Gmail and many others need an *app password* instead of your normal one.
 - `to` can list several addresses: `[you@example.com, team@example.com]`.
+
+The subject sums the run up, such as `Drydock: 1 failed · 2 updated`. The
+message is a card with a coloured section per outcome, and a plain text copy
+for mail apps that do not show HTML.
 
 ## Webhook
 

@@ -1,17 +1,12 @@
-// Package notify delivers update reports to webhooks, Slack-compatible
-// endpoints, or a generic JSON receiver.
+// Package notify delivers update reports to Discord, Slack, ntfy, email, or a
+// generic JSON receiver.
 package notify
 
 import (
-	"cmp"
 	"context"
-	"fmt"
 	"log/slog"
 	"net/http"
-	"slices"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/sasho132/drydock/internal/config"
 )
@@ -42,91 +37,6 @@ type Report struct {
 	UpToDate   int      `json:"up_to_date"`
 	Pending    int      `json:"pending"`
 	Results    []Result `json:"results"`
-}
-
-// Summary renders a one-line human summary.
-func (r Report) Summary() string {
-	parts := []string{fmt.Sprintf("drydock: %d updated, %d failed", r.Updated, r.Failed)}
-	if r.RolledBack > 0 {
-		parts = append(parts, fmt.Sprintf("%d rolled back", r.RolledBack))
-	}
-	if r.Pending > 0 {
-		parts = append(parts, fmt.Sprintf("%d pending", r.Pending))
-	}
-	if r.Manual {
-		parts = append(parts, "manual rollback")
-	}
-	if r.DryRun {
-		parts = append(parts, "dry run")
-	}
-	return strings.Join(parts, ", ")
-}
-
-const (
-	// maxMessage keeps one verbose error from crowding out other containers.
-	maxMessage = 300
-	// moreReserve is room for the "... and N more" line.
-	moreReserve = 40
-)
-
-// severity orders results so that the ones needing attention come first and
-// survive truncation.
-var severity = map[string]int{"failed": 0, "rolled_back": 1, "updated": 2, "pending": 3}
-
-// Text renders a multi-line human-readable report that fits a Slack message.
-func (r Report) Text() string { return r.textWithin(slackLimit) }
-
-// textWithin renders the report in at most maxText bytes. Results needing
-// attention come first; the rest is summarised if it does not fit.
-func (r Report) textWithin(maxText int) string {
-	rank := func(res Result) int {
-		if n, ok := severity[res.Status]; ok {
-			return n
-		}
-		return len(severity)
-	}
-	results := slices.Clone(r.Results)
-	slices.SortStableFunc(results, func(a, b Result) int { return cmp.Compare(rank(a), rank(b)) })
-
-	lines := make([]string, len(results))
-	total := 0
-	for i, res := range results {
-		lines[i] = fmt.Sprintf("\n  - %s (%s): %s", shorten(res.Container, maxMessage), shorten(res.Image, maxMessage), res.Status)
-		if res.Message != "" {
-			lines[i] += " - " + shorten(res.Message, maxMessage)
-		}
-		total += len(lines[i])
-	}
-
-	var b strings.Builder
-	b.WriteString(r.Summary() + " in " + r.Duration)
-	if b.Len()+total <= maxText {
-		for _, line := range lines {
-			b.WriteString(line)
-		}
-		return b.String()
-	}
-	for i, line := range lines {
-		if b.Len()+len(line) > maxText-moreReserve {
-			fmt.Fprintf(&b, "\n  ... and %d more", len(lines)-i)
-			break
-		}
-		b.WriteString(line)
-	}
-	return b.String()
-}
-
-// shorten cuts s to at most limit bytes without splitting a character.
-func shorten(s string, limit int) string {
-	if len(s) <= limit {
-		return s
-	}
-	const ellipsis = "..."
-	cut := limit - len(ellipsis)
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut] + ellipsis
 }
 
 // Dispatcher fans a report out to all configured sinks.

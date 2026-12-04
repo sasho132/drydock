@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"mime/multipart"
 	"mime/quotedprintable"
 	"net"
 	"net/http"
@@ -78,16 +79,13 @@ func TestDiscordDescription(t *testing.T) {
 		{Container: "x", Image: "y", Status: "up_to_date"},
 	}}
 	want := "**Updated (1)**\n`db` · `postgres:16`\n\n**Waiting (1)**\n`web_1` · `nginx:1`\n└ too new: 2h < 24h\n\nUp to date: 3"
-	if got := r.discordDescription(discordDescriptionLimit); got != want {
+	if got := r.layout(discordStyle, discordDescriptionLimit); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
-	}
-	if got := (Report{UpToDate: 4}).headline(); got != "**Drydock** · everything up to date" {
-		t.Errorf("headline = %q", got)
 	}
 	if got := (Report{RolledBack: 1, Manual: true, DryRun: true}).colour(); got != colourRolledBack {
 		t.Errorf("colour = %x", got)
 	}
-	if got := escapeMarkdown("a_b *c* `d` > e"); got != `a\_b \*c\* 'd' \> e` {
+	if got := discordMarkdown.Replace("a_b *c* `d` > e"); got != `a\_b \*c\* 'd' \> e` {
 		t.Errorf("escape = %q", got)
 	}
 }
@@ -110,12 +108,17 @@ func TestNtfyRequest(t *testing.T) {
 		t.Fatalf("%d requests", len(got))
 	}
 	fail, ok := got[0], got[1]
-	if len(fail.body) > ntfyLimit || !strings.HasPrefix(fail.body, "drydock: 0 updated, 1 failed") {
+	if len(fail.body) > ntfyLimit || !strings.HasPrefix(fail.body, "Failed (1)\n  • broken · app\n    boom") {
 		t.Errorf("body (%d bytes) = %.60q", len(fail.body), fail.body)
 	}
 	title, _ := new(mime.WordDecoder).DecodeHeader(fail.header.Get("Title"))
-	if title != "drydock: 0 updated, 1 failed" || fail.header.Get("Priority") != "high" || ok.header.Get("Priority") != "default" {
+	if title != "Drydock: 1 failed" || fail.header.Get("Priority") != "high" || ok.header.Get("Priority") != "default" {
 		t.Errorf("title = %q, priorities = %q, %q", title, fail.header.Get("Priority"), ok.header.Get("Priority"))
+	}
+	for r, want := range map[*Report]string{{Failed: 1, Updated: 1}: "rotating_light", {RolledBack: 1}: "leftwards_arrow_with_hook", {Updated: 1}: "white_check_mark", {Pending: 1}: "hourglass_flowing_sand", {}: "zzz"} {
+		if got := r.ntfyTag(); got != want {
+			t.Errorf("%+v: tag = %q, want %q", *r, got, want)
+		}
 	}
 	if fail.header.Get("Authorization") != "Bearer tk" || fail.header.Get("Tags") != "ship" {
 		t.Errorf("configured headers must win: %v", fail.header)
@@ -238,7 +241,7 @@ func TestEmail(t *testing.T) {
 			addr, roots, got := fakeSMTP(t, tt.implicit, tt.starttls)
 			cfg := emailSink(tt.scheme, addr)
 			cfg.Username, cfg.Password = "bot", "s3cret"
-			r := Report{Duration: "1s", Failed: 1, Results: []Result{{Container: "café", Image: "app", Status: "failed", Message: "boom"}}}
+			r := Report{Duration: "1s", Failed: 1, Results: []Result{{Container: "café", Image: "app", Status: "failed", Message: "boom"}, {Container: "<script>", Image: "x", Status: "updated"}}}
 			if res := sendEmail(t, cfg, roots, r); len(res) != 1 || res[0] != ResultSent {
 				t.Fatalf("results = %v", res)
 			}
@@ -247,12 +250,15 @@ func TestEmail(t *testing.T) {
 				t.Errorf("session = %+v", m)
 			}
 			head, body, _ := strings.Cut(m.data, "\n\n")
-			if !strings.Contains(head, "Subject: drydock: 0 updated, 1 failed") || !strings.Contains(head, `To: <ops@example.com>, "Ann" <ann@example.com>`) {
+			if !strings.Contains(head, "Subject: Drydock: 1 failed") || !strings.Contains(head, `To: <ops@example.com>, "Ann" <ann@example.com>`) {
 				t.Errorf("headers = %s", head)
 			}
-			decoded, _ := io.ReadAll(quotedprintable.NewReader(strings.NewReader(body)))
-			if !strings.Contains(string(decoded), "café (app): failed - boom") {
-				t.Errorf("body = %q", decoded)
+			text, html := emailParts(t, head, body)
+			if !strings.Contains(text, "Failed (1)\n  • café · app\n    boom") {
+				t.Errorf("text = %q", text)
+			}
+			if !strings.Contains(html, "<strong>café</strong>") || !strings.Contains(html, "&lt;script&gt;") || strings.Contains(html, "<script>") {
+				t.Errorf("html = %q", html)
 			}
 		})
 	}
@@ -300,4 +306,40 @@ func TestEmailHeadersCannotBeInjected(t *testing.T) {
 	if sc := bufio.NewScanner(strings.NewReader(msg)); !sc.Scan() || !strings.HasPrefix(sc.Text(), "From: ") {
 		t.Error("message does not start with headers")
 	}
+}
+
+// emailParts decodes the plain text and HTML parts of a message.
+func emailParts(t *testing.T, head, body string) (text, html string) {
+	t.Helper()
+	_, params, err := mime.ParseMediaType(textproto.MIMEHeader(parseHeader(head)).Get("Content-Type"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mr := multipart.NewReader(strings.NewReader(body), params["boundary"])
+	for {
+		p, err := mr.NextRawPart()
+		if err != nil {
+			break
+		}
+		b, _ := io.ReadAll(quotedprintable.NewReader(p))
+		if strings.HasPrefix(p.Header.Get("Content-Type"), "text/html") {
+			html = string(b)
+		} else {
+			text = string(b)
+		}
+	}
+	if text == "" || html == "" {
+		t.Fatalf("parts missing: %q", body)
+	}
+	return text, html
+}
+
+func parseHeader(head string) map[string][]string {
+	h := map[string][]string{}
+	for line := range strings.SplitSeq(head, "\n") {
+		if k, v, ok := strings.Cut(line, ": "); ok {
+			h[textproto.CanonicalMIMEHeaderKey(k)] = []string{strings.TrimSpace(v)}
+		}
+	}
+	return h
 }
