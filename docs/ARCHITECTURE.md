@@ -20,8 +20,10 @@
 | `internal/registry` | Manifest resolution, auth, retries, TLS |
 | `internal/docker` | Engine API operations and the recreate/rollback protocol |
 | `internal/engine` | Cycle orchestration, history, notifications |
-| `internal/scheduler` | Per-container next-run computation |
-| `internal/state` | Atomic persistence of history, images, approvals |
+| `internal/scheduler` | Per-container next-run computation and wake-ups |
+| `internal/semver` | Version tags and semver policies |
+| `internal/window` | Maintenance windows |
+| `internal/state` | Atomic persistence of history, images, pending updates, holds, stop records; the cross-process lock |
 | `internal/api` | HTTP surface |
 | `internal/notify`, `internal/metrics` | Outputs |
 | `internal/ui` | Embedded dashboard, session auth, CSRF, job polling |
