@@ -6,6 +6,7 @@ installing it and the settings most people need.
 - [Config file](#config-file)
 - [Environment variables](#environment-variables)
 - [Container labels](#container-labels)
+- [Per-container settings](#per-container-settings)
 - [Private registries](#private-registries)
 - [How the registry check works](#how-the-registry-check-works)
 
@@ -125,6 +126,41 @@ set in the config file.
 | `drydock.scope` | `""` | Managed only by a Drydock instance with the same `scope` |
 
 Durations are written as seconds (`30`) or Go durations (`30s`, `2m`, `6h`).
+
+## Per-container settings
+
+Under `containers:` in the config file, a container's exact name sets its
+policy without changing the container. A setting here wins over the
+container's labels; settings left out keep the label or the global value.
+
+```yaml
+containers:
+  beszel-agent:
+    enabled: false
+  postgres:
+    monitor_only: true
+    window: "Sun 03:00-04:00"
+    min_age: 7d
+```
+
+| Setting | Same as the label |
+|---|---|
+| `enabled` | `drydock.enable` |
+| `monitor_only` | `drydock.monitor-only` |
+| `approve` | `drydock.approve` |
+| `no_pull` | `drydock.no-pull` |
+| `schedule` | `drydock.schedule` |
+| `window` | `drydock.window`; `""` lifts a global window for this container |
+| `min_age` | `drydock.min-age`; `0` turns a global minimum age off for this container |
+| `semver` | `drydock.semver`; `""` turns it off |
+| `rollback` | `drydock.rollback` |
+| `priority` | `drydock.priority` |
+| `stop_timeout` | `drydock.stop-timeout` |
+| `health_timeout` | `drydock.health-timeout` |
+
+`cleanup`, `depends-on`, `health-port`, `health-url`, `settle`, and `scope` can
+only be set with labels. Drydock reads the file when it starts: run
+`drydock validate`, then restart it.
 
 ## Private registries
 
