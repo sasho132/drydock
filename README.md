@@ -350,7 +350,7 @@ the [configuration](#configuration).
 
 | To… | Use |
 |---|---|
-| Leave a container alone | `drydock.enable: "false"`, or set `label_enable` and opt containers in with `true` |
+| Leave a container alone | `drydock.enable: "false"`, or `enabled: false` for it [in the config file](#without-changing-the-container); or set `label_enable` and opt containers in with `true` |
 | Report updates but never apply them | `drydock.monitor-only: "true"` |
 | Approve each update yourself | `drydock.approve: "true"` |
 | Let new images wait before use | `drydock.min-age: 24h`, or `min_age` for all ([details](#minimum-image-age)) |
@@ -358,6 +358,32 @@ the [configuration](#configuration).
 | Follow newer version tags | `drydock.semver: patch` ([details](#version-tags-semver)) |
 | Check one container more or less often | `drydock.schedule: "@every 1h"` or a cron expression |
 | Use only images that are already on the host | `drydock.no-pull: "true"` |
+
+### Without changing the container
+
+Labels can only be added by recreating a container. To change how Drydock
+treats a container without touching it, name it under `containers:` in
+`drydock.yaml`, the config file you mount as in
+[Setting up a notification](#setting-up-a-notification):
+
+```yaml
+containers:
+  beszel-agent:           # the container's exact name
+    enabled: false        # Drydock leaves it alone
+  postgres:
+    monitor_only: true    # report updates, never apply them
+```
+
+Keep anything else the file already has, such as `notifications:`. Drydock
+reads the file when it starts, so check it and restart:
+
+```bash
+docker compose run --rm drydock validate
+docker compose restart drydock
+```
+
+A setting here wins over the container's labels. The settings this accepts are
+listed in [docs/configuration.md](docs/configuration.md#per-container-settings).
 
 ### Retrying and skipping the wait
 
