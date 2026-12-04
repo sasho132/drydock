@@ -38,7 +38,7 @@ The prefix is configurable with `label_prefix` / `DRYDOCK_LABEL_PREFIX`.
 | `--include-stopped` | `--include-stopped` |
 | `--rolling-restart` | not needed — updates are dependency-ordered |
 | `--no-restart` | use `--monitor-only` |
-| `--no-pull` | label `drydock.no-pull` |
+| `--no-pull` | label `drydock.no-pull`, or `no_pull` per container in the config file |
 | `--debug` / `--trace` | `--log-level debug` |
 | `--notifications` (shoutrrr URL) | `notifications:` in the config file |
 | `--http-api-*` | `--api`, `--api-addr`, `--api-token` |
@@ -51,8 +51,8 @@ The prefix is configurable with `label_prefix` / `DRYDOCK_LABEL_PREFIX`.
 
 ## Notifications
 
-Watchtower accepts Shoutrrr URLs. Drydock has its own sinks (see the README's
-[notification types](../README.md#notification-types)):
+Watchtower accepts Shoutrrr URLs. Drydock has its own services, set up as in
+[Notifications](notifications.md):
 
 | Shoutrrr | Drydock |
 |---|---|
@@ -92,9 +92,9 @@ Reports look like:
 2. **Health checks are enforced.** If a container defines `HEALTHCHECK` and the
    new image is unhealthy, the update is rolled back. Watchtower would have
    accepted it.
-3. **A failed update is retried on the next cycle.** The broken tag stays on the
-   registry, so expect a rollback each cycle until a fixed image is pushed.
-   Use `drydock.monitor-only` if you would rather be notified only.
+3. **A failed image is not retried.** After a rollback, the image is held for
+   that container until a different image is published, or you retry it with
+   **Retry update** or `drydock update --only NAME --force`.
 4. **Details that merely mirror the old image are dropped**, so new image
    defaults take effect. If you intentionally pinned a `CMD` that equals the
    old image's `CMD`, you will now inherit the new image's `CMD`; repeat the
