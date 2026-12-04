@@ -105,6 +105,9 @@ type UIConfig struct {
 	// Password enables mutations in the dashboard. When empty the dashboard
 	// is read-only: it can display state but never update or roll back.
 	Password string `yaml:"password"`
+	// LastChangeFor hides a container's last change once it is this old, such
+	// as "7d". Zero shows it until a newer one replaces it.
+	LastChangeFor Duration `yaml:"last_change_for"`
 }
 
 // AuthEnabled reports whether dashboard actions are protected by a login.
@@ -358,6 +361,7 @@ func (c *Config) ApplyEnv(lookup func(string) (string, bool)) error {
 		duration("DRYDOCK_HEALTH_TIMEOUT", &c.HealthTimeout),
 		duration("DRYDOCK_SETTLE", &c.Settle),
 		duration("DRYDOCK_MIN_AGE", &c.MinAge),
+		duration("DRYDOCK_UI_LAST_CHANGE_FOR", &c.API.UI.LastChangeFor),
 		boolean("DRYDOCK_INCLUDE_STOPPED", &c.IncludeStopped),
 		boolean("DRYDOCK_MONITOR_ONLY", &c.MonitorOnly),
 		boolean("DRYDOCK_LABEL_ENABLE", &c.LabelEnable),
@@ -409,6 +413,9 @@ func (c *Config) Validate() error {
 	}
 	if c.MinAge.Duration < 0 {
 		return fmt.Errorf("min_age must not be negative")
+	}
+	if c.API.UI.LastChangeFor.Duration < 0 {
+		return fmt.Errorf("api.ui.last_change_for must not be negative")
 	}
 	for name, ov := range c.Containers {
 		if ov.MinAge != nil && ov.MinAge.Duration < 0 {

@@ -315,6 +315,21 @@ main.wrap { flex: 1; padding-top: 26px; padding-bottom: 56px; }
 .table .right { text-align: right; }
 .table .actions { white-space: nowrap; }
 .table .last-change { white-space: nowrap; }
+.clear-x {
+  appearance: none; cursor: pointer;
+  border: 0; background: transparent; color: var(--muted);
+  font: inherit; font-size: 15px; line-height: 1;
+  padding: 2px 5px; margin-left: 2px; border-radius: 6px;
+  vertical-align: middle;
+}
+.clear-x:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+.link-btn {
+  appearance: none; cursor: pointer;
+  border: 0; background: transparent; padding: 0; margin-left: 8px;
+  font: inherit; font-size: 11px; font-weight: 600; letter-spacing: normal; text-transform: none;
+  color: var(--muted);
+}
+.link-btn:hover { color: var(--text); text-decoration: underline; }
 .table .actions .btn { margin-left: 4px; }
 .table .empty { text-align: center; color: var(--muted); padding: 26px 14px; }
 .table .chips { margin: 0; gap: 5px; }

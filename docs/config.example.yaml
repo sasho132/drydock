@@ -90,6 +90,9 @@ api:
     # Leave empty for a read-only dashboard. ${VAR} is expanded from the
     # container environment at load time.
     password: ${DRYDOCK_UI_PASSWORD}
+    # Hide a container's "Last change" once it is this old, such as 7d.
+    # Empty shows it until a newer result replaces it.
+    # last_change_for: 7d
 
 notifications:
   # - type: slack

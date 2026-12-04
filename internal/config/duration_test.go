@@ -71,3 +71,26 @@ func TestWindowSettings(t *testing.T) {
 		t.Errorf("invalid override = %v", err)
 	}
 }
+
+func TestLastChangeFor(t *testing.T) {
+	var cfg Config
+	if err := yaml.Unmarshal([]byte("api:\n  ui:\n    last_change_for: 7d\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.API.UI.LastChangeFor.Duration != 7*24*time.Hour {
+		t.Errorf("yaml = %s", cfg.API.UI.LastChangeFor.Duration)
+	}
+	c := Default()
+	if err := c.ApplyEnv(func(k string) (string, bool) {
+		return map[string]string{"DRYDOCK_UI_LAST_CHANGE_FOR": "36h"}[k], k == "DRYDOCK_UI_LAST_CHANGE_FOR"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if c.API.UI.LastChangeFor.Duration != 36*time.Hour {
+		t.Errorf("env = %s", c.API.UI.LastChangeFor.Duration)
+	}
+	c.API.UI.LastChangeFor.Duration = -time.Hour
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "last_change_for") {
+		t.Errorf("negative = %v", err)
+	}
+}

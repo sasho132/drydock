@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,9 @@ type fakeService struct {
 	job        engine.Job
 	jobOK      bool
 	startErr   error
+
+	cleared    map[string]time.Time
+	clearCalls [][]string
 
 	startCalls     int
 	startKind      engine.JobKind
@@ -61,6 +65,22 @@ func (f *fakeService) Job(id string) (engine.Job, bool) {
 	return f.job, true
 }
 func (f *fakeService) Jobs(int) []engine.Job { return nil }
+func (f *fakeService) ClearLastChange(names ...string) error {
+	f.clearCalls = append(f.clearCalls, names)
+	if f.cleared == nil {
+		f.cleared = map[string]time.Time{}
+	}
+	if len(names) == 0 {
+		for _, e := range f.history {
+			names = append(names, e.Container)
+		}
+	}
+	for _, n := range names {
+		f.cleared[n] = time.Now()
+	}
+	return nil
+}
+func (f *fakeService) LastChangeCleared() map[string]time.Time { return f.cleared }
 func (f *fakeService) Metrics() *metrics.Registry {
 	return metrics.New()
 }
@@ -668,6 +688,91 @@ func TestContainerTableHasNoImageColumn(t *testing.T) {
 		// The image stays one hover away, on the container's name.
 		if !strings.Contains(body, `href="/containers/view?name=web" title="app:latest"`) {
 			t.Errorf("%s does not show the image on the name", page)
+		}
+	}
+}
+
+func get(t *testing.T, s *Server, path string) string {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req.AddCookie(sessionFor(s, "t"))
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	return rec.Body.String()
+}
+
+func TestClearLastChange(t *testing.T) {
+	for _, tt := range []struct {
+		name, container string
+		want            []string
+	}{{"one", "web", []string{"web"}}, {"all", "", nil}} {
+		t.Run(tt.name, func(t *testing.T) {
+			s, svc := testServer(t, "secret")
+			if body := get(t, s, "/containers"); !strings.Contains(body, `aria-label="Clear the last change of web"`) || !strings.Contains(body, "Clear all") {
+				t.Fatal("clear buttons missing")
+			}
+			form := url.Values{"csrf": {"t"}, "container": {tt.container}, "next": {"/containers?q=web"}}
+			req := httptest.NewRequest(http.MethodPost, "/actions/clear", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.AddCookie(sessionFor(s, "t"))
+			rec := httptest.NewRecorder()
+			s.Handler().ServeHTTP(rec, req)
+			if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/containers?q=web" {
+				t.Fatalf("status = %d, location = %q", rec.Code, rec.Header().Get("Location"))
+			}
+			if len(svc.clearCalls) != 1 || !slices.Equal(svc.clearCalls[0], tt.want) {
+				t.Fatalf("calls = %q", svc.clearCalls)
+			}
+			body := get(t, s, "/containers")
+			if strings.Contains(body, "Clear all") || strings.Contains(body, `aria-label="Clear the last change`) {
+				t.Error("a cleared last change is still shown")
+			}
+			if svc.startCalls != 0 {
+				t.Error("clearing must not start a job")
+			}
+		})
+	}
+}
+
+func TestClearLastChangeNeedsLoginAndCSRF(t *testing.T) {
+	s, svc := testServer(t, "")
+	if strings.Contains(get(t, s, "/containers"), "Clear all") {
+		t.Error("a read-only dashboard must not offer Clear")
+	}
+	form := url.Values{"csrf": {"t"}, "container": {"web"}, "next": {"/"}}
+	req := httptest.NewRequest(http.MethodPost, "/actions/clear", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	s.Handler().ServeHTTP(httptest.NewRecorder(), req)
+
+	s2, svc2 := testServer(t, "secret")
+	form.Set("csrf", "wrong")
+	req = httptest.NewRequest(http.MethodPost, "/actions/clear", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(sessionFor(s2, "t"))
+	rec := httptest.NewRecorder()
+	s2.Handler().ServeHTTP(rec, req)
+	if len(svc.clearCalls)+len(svc2.clearCalls) != 0 || rec.Code != http.StatusForbidden {
+		t.Errorf("cleared without a login or a valid token: %v %v, status %d", svc.clearCalls, svc2.clearCalls, rec.Code)
+	}
+}
+
+func TestLastChangeFor(t *testing.T) {
+	s, svc := testServer(t, "secret")
+	svc.history = append(svc.history, state.Entry{Time: time.Now().Add(-10 * 24 * time.Hour), Container: "db", Status: state.StatusFailed})
+	svc.containers = append(svc.containers, engine.ContainerView{Name: "db", Image: "db:1", Managed: true, Running: true, Status: "running", Health: "none"})
+	s.cfg.API.UI.LastChangeFor = config.Duration{Duration: 7 * 24 * time.Hour}
+	rows := s.rows(svc.containers, svc.history, nil)
+	got := map[string]bool{}
+	for _, r := range rows {
+		got[r.Name] = !r.LastTime.IsZero()
+	}
+	if !got["web"] || got["db"] {
+		t.Errorf("shown = %v, want web only", got)
+	}
+	s.cfg.API.UI.LastChangeFor = config.Duration{}
+	for _, r := range s.rows(svc.containers, svc.history, nil) {
+		if r.LastTime.IsZero() {
+			t.Errorf("%s: hidden without a limit", r.Name)
 		}
 	}
 }

@@ -70,6 +70,7 @@ The time zone for `window` and logs comes from `TZ`, such as
 | `api.ui.enabled` | `DRYDOCK_UI_ENABLED` | `true` | Serve the dashboard |
 | `api.ui.username` | `DRYDOCK_UI_USERNAME` | `admin` | Dashboard user |
 | `api.ui.password` | `DRYDOCK_UI_PASSWORD` | – | Dashboard password; without it the dashboard is read-only |
+| `api.ui.last_change_for` | `DRYDOCK_UI_LAST_CHANGE_FOR` | – (forever) | Hide a container's **Last change** once it is this old, such as `7d`; the history keeps it |
 
 In the Compose setup, `DRYDOCK_BIND` (default `127.0.0.1`) and `DRYDOCK_PORT`
 (default `8080`) in `.env` choose where the dashboard can be reached from
