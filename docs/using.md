@@ -57,23 +57,18 @@ grey is stopped.
 under it lists the container's special settings, such as its update window.
 
 **Last change** is the most recent result: Updated, Failed, or Rolled back. It
-stays until a newer result replaces it. To tidy it up:
+stays until a newer result replaces it. To hide results after a while, for
+example a week:
 
-- Click **×** next to a result to clear it, or **Clear all** in the column
-  header to clear every one. This needs the dashboard password.
-- Or hide results after a while, for example a week:
+```yaml
+api:
+  ui:
+    last_change_for: 7d
+```
 
-  ```yaml
-  api:
-    ui:
-      last_change_for: 7d
-  ```
-
-  Or put `DRYDOCK_UI_LAST_CHANGE_FOR=7d` in `.env`. Restart Drydock to apply
-  either one (`docker compose up -d`).
-
-Both only tidy the dashboard: the **History** page and **Rollback** keep
-working, and the next update, failure or rollback shows again.
+Or put `DRYDOCK_UI_LAST_CHANGE_FOR=7d` in `.env`. Restart Drydock to apply
+either one (`docker compose up -d`). This only tidies the dashboard: the
+**History** page and **Rollback** keep working.
 
 ## See what will be updated
 

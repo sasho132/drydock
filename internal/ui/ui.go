@@ -47,8 +47,6 @@ type Service interface {
 	Containers(ctx context.Context) ([]engine.ContainerView, error)
 	History(limit int) []state.Entry
 	Pending() []state.Pending
-	ClearLastChange(containers ...string) error
-	LastChangeCleared() map[string]time.Time
 	Run(ctx context.Context, opts engine.Options) (*engine.Report, error)
 	Rollback(ctx context.Context, name string) (engine.Outcome, error)
 	StartJob(kind engine.JobKind, opts engine.Options, container string) (engine.Job, error)
@@ -104,14 +102,6 @@ func New(svc Service, cfg *config.Config, log *slog.Logger) *Server {
 		"short":       shortID,
 		"statusClass": statusClass,
 		"statusLabel": statusLabel,
-		"anyLastChange": func(rows []containerRow) bool {
-			for _, r := range rows {
-				if !r.LastTime.IsZero() {
-					return true
-				}
-			}
-			return false
-		},
 		"reasonLabel": reasonLabel,
 		"reasonClass": reasonClass,
 		"stateClass":  stateClass,
@@ -152,7 +142,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /actions/check", s.action(engine.JobCheck))
 	mux.HandleFunc("POST /actions/update", s.action(engine.JobUpdate))
 	mux.HandleFunc("POST /actions/rollback", s.action(engine.JobRollback))
-	mux.HandleFunc("POST /actions/clear", s.withSession(s.clearLastChange))
 
 	sub, err := fs.Sub(staticFS, "static")
 	if err != nil {
@@ -517,29 +506,6 @@ func (s *Server) action(kind engine.JobKind) http.HandlerFunc {
 	})
 }
 
-// clearLastChange hides the last change of one container, or of all of them
-// when no container is named. The history is kept.
-func (s *Server) clearLastChange(w http.ResponseWriter, r *http.Request, sess *session) {
-	back := safeNext(r.PostFormValue("next"))
-	if !s.cfg.API.UI.AuthEnabled() {
-		s.redirectFlash(w, r, back, "", "Dashboard actions are disabled. Set api.ui.password to enable them.")
-		return
-	}
-	if err := r.ParseForm(); err != nil || !s.csrfOK(r, sess) {
-		http.Error(w, "invalid CSRF token", http.StatusForbidden)
-		return
-	}
-	var names []string
-	if c := strings.TrimSpace(r.PostFormValue("container")); c != "" {
-		names = []string{c}
-	}
-	if err := s.svc.ClearLastChange(names...); err != nil {
-		s.redirectFlash(w, r, back, "", "Could not clear: "+err.Error())
-		return
-	}
-	http.Redirect(w, r, back, http.StatusSeeOther)
-}
-
 func (s *Server) redirectFlash(w http.ResponseWriter, r *http.Request, back, notice, errMsg string) {
 	q := url.Values{}
 	if notice != "" {
@@ -787,12 +753,8 @@ func (s *Server) base(r *http.Request, sess *session, title, nav string) view {
 }
 
 // showLastChange reports whether a container's newest result still belongs in
-// the Last change column: it was not cleared, and it is not older than
-// api.ui.last_change_for.
-func (s *Server) showLastChange(e state.Entry, cleared map[string]time.Time) bool {
-	if t, ok := cleared[e.Container]; ok && !e.Time.After(t) {
-		return false
-	}
+// the Last change column: it is not older than api.ui.last_change_for.
+func (s *Server) showLastChange(e state.Entry) bool {
 	if keep := s.cfg.API.UI.LastChangeFor.Duration; keep > 0 && time.Since(e.Time) > keep {
 		return false
 	}
@@ -801,13 +763,12 @@ func (s *Server) showLastChange(e state.Entry, cleared map[string]time.Time) boo
 
 func (s *Server) rows(containers []engine.ContainerView, history []state.Entry, pending []state.Pending) []containerRow {
 	last := map[string]state.Entry{}
-	cleared := s.svc.LastChangeCleared()
 	seen := map[string]bool{}
 	rollback := map[string]bool{}
 	for _, e := range history { // newest first
 		if !seen[e.Container] {
 			seen[e.Container] = true
-			if s.showLastChange(e, cleared) {
+			if s.showLastChange(e) {
 				last[e.Container] = e
 			}
 		}
