@@ -829,15 +829,6 @@ func (e *Engine) History(limit int) []state.Entry { return e.store.History(limit
 // Pending returns updates awaiting approval.
 func (e *Engine) Pending() []state.Pending { return e.store.Pending() }
 
-// ClearLastChange hides the dashboard's last change of the named containers,
-// or of all containers when none are named.
-func (e *Engine) ClearLastChange(containers ...string) error {
-	return e.store.ClearLastChange(containers...)
-}
-
-// LastChangeCleared returns when each container's last change was cleared.
-func (e *Engine) LastChangeCleared() map[string]time.Time { return e.store.LastChangeCleared() }
-
 // Metrics returns the metrics registry.
 func (e *Engine) Metrics() *metrics.Registry { return e.metrics }
 

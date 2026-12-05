@@ -3,6 +3,7 @@ package state
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,42 +117,24 @@ func TestPendingActionable(t *testing.T) {
 	}
 }
 
-func TestClearLastChange(t *testing.T) {
+// v0.5.0 stored dashboard "cleared" marks; later versions ignore them.
+func TestLoadsStateWithClearedMarks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
+	doc := `{"version":1,"history":[{"id":"a","time":"2026-12-04T10:00:00Z","container":"web","status":"updated"}],"cleared":{"web":"2026-12-04T11:00:00Z"}}`
+	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	s, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := time.Now().UTC().Add(-time.Hour)
-	for _, c := range []string{"web", "db", "web"} {
-		if err := s.Append(Entry{Time: old, Container: c, Status: StatusUpdated}); err != nil {
-			t.Fatal(err)
-		}
+	if h := s.History(0); len(h) != 1 || h[0].Container != "web" {
+		t.Errorf("history = %v", h)
 	}
-	if err := s.ClearLastChange("web"); err != nil {
+	if err := s.Append(Entry{Container: "db", Status: StatusFailed}); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.LastChangeCleared(); len(got) != 1 || got["web"].Before(old) {
-		t.Fatalf("cleared = %v", got)
-	}
-	if err := s.ClearLastChange(); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := reopened.LastChangeCleared(); len(got) != 2 {
-		t.Fatalf("after clearing all and reopening = %v", got)
-	}
-	if len(reopened.History(0)) != 3 {
-		t.Error("clearing must keep the history")
-	}
-	// A newer result shows again, so its mark goes.
-	if err := reopened.Append(Entry{Container: "db", Status: StatusFailed}); err != nil {
-		t.Fatal(err)
-	}
-	if got := reopened.LastChangeCleared(); len(got) != 1 || got["db"] != (time.Time{}) {
-		t.Errorf("after a new result = %v", got)
+	if b, _ := os.ReadFile(path); strings.Contains(string(b), "cleared") {
+		t.Error("the old marks should be dropped on the next save")
 	}
 }
