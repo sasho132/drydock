@@ -166,7 +166,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request, sess *session
 	rows := s.rows(containers, all, pending)
 
 	v.Summary = s.summary(containers, all, pending)
-	v.Pending = pending
+	v.Pending = managedPending(pending, unmanagedNames(containers))
 	v.History = historyRows(all, 8)
 	if len(rows) > 10 {
 		v.Containers = rows[:10]
@@ -814,7 +814,8 @@ func (s *Server) rows(containers []engine.ContainerView, history []state.Entry, 
 			CanRollback:   rollback[c.Name],
 		}
 		row.Hints = policyHints(row)
-		if e, ok := last[c.Name]; ok {
+		// An unmanaged container's results date from before it was excluded.
+		if e, ok := last[c.Name]; ok && c.Managed {
 			row.LastStatus = string(e.Status)
 			row.LastTime = e.Time
 		}
@@ -825,7 +826,8 @@ func (s *Server) rows(containers []engine.ContainerView, history []state.Entry, 
 }
 
 func (s *Server) summary(containers []engine.ContainerView, history []state.Entry, pending []state.Pending) summary {
-	sum := summary{Total: len(containers), Pending: len(pending)}
+	unmanaged := unmanagedNames(containers)
+	sum := summary{Total: len(containers), Pending: len(managedPending(pending, unmanaged))}
 	for _, c := range containers {
 		if c.Managed {
 			sum.Managed++
@@ -836,7 +838,7 @@ func (s *Server) summary(containers []engine.ContainerView, history []state.Entr
 	}
 	cutoff := time.Now().Add(-24 * time.Hour)
 	for _, e := range history {
-		if e.Time.Before(cutoff) {
+		if e.Time.Before(cutoff) || unmanaged[e.Container] {
 			continue
 		}
 		switch e.Status {
@@ -855,6 +857,31 @@ func (s *Server) summary(containers []engine.ContainerView, history []state.Entr
 		sum.LastRunFor = time.Duration(snap.LastRunSeconds * float64(time.Second)).Round(time.Millisecond).String()
 	}
 	return sum
+}
+
+// unmanagedNames lists the containers Drydock leaves alone. Their history and
+// pending records date from before they were excluded, so the dashboard's
+// counts and lists leave them out. Containers that no longer exist are not
+// listed: their recent results still count.
+func unmanagedNames(containers []engine.ContainerView) map[string]bool {
+	out := map[string]bool{}
+	for _, c := range containers {
+		if !c.Managed {
+			out[c.Name] = true
+		}
+	}
+	return out
+}
+
+// managedPending drops the pending records of unmanaged containers.
+func managedPending(pending []state.Pending, unmanaged map[string]bool) []state.Pending {
+	out := make([]state.Pending, 0, len(pending))
+	for _, p := range pending {
+		if !unmanaged[p.Container] {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func historyRows(entries []state.Entry, limit int) []historyRow {
