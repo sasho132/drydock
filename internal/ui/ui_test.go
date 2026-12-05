@@ -692,3 +692,36 @@ func TestLastChangeFor(t *testing.T) {
 		}
 	}
 }
+
+func TestUnmanagedContainersLeaveTheDashboard(t *testing.T) {
+	s, svc := testServer(t, "secret")
+	svc.containers = append(svc.containers, engine.ContainerView{Name: "legacy", Image: "old:1", Running: true, Status: "running", Health: "none"})
+	svc.history = append([]state.Entry{
+		{Time: time.Now().Add(-time.Hour), Container: "legacy", Status: state.StatusFailed},
+		{Time: time.Now().Add(-2 * time.Hour), Container: "gone", Status: state.StatusFailed}, // removed since: still counts
+	}, svc.history...)
+	svc.pending = append(svc.pending, state.Pending{Container: "legacy", Image: "old:1", Reason: state.PendingReasonApproval, DetectedAt: time.Now()})
+
+	sum := s.summary(svc.containers, svc.history, svc.pending)
+	if sum.Failed24h != 1 || sum.Updated24h != 1 || sum.Pending != 1 {
+		t.Errorf("summary = %+v, want 1 failed (gone), 1 updated (web), 1 pending (web)", sum)
+	}
+	for _, r := range s.rows(svc.containers, svc.history, svc.pending) {
+		if r.Name == "legacy" && !r.LastTime.IsZero() {
+			t.Errorf("legacy shows a last change: %s", r.LastStatus)
+		}
+		if r.Name == "web" && r.LastTime.IsZero() {
+			t.Error("web lost its last change")
+		}
+	}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(sessionFor(s, "t"))
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	body := rec.Body.String()
+	pendingList := body[strings.Index(body, "<h2>Pending updates</h2>"):]
+	pendingList = pendingList[:strings.Index(pendingList, "</section>")]
+	if strings.Contains(pendingList, "legacy") || !strings.Contains(pendingList, "web") {
+		t.Errorf("pending list = %s", pendingList)
+	}
+}

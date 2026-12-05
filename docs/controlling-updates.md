@@ -63,7 +63,8 @@ config file. Each section says so.
 ## Skip a container
 
 Drydock then never checks or changes it. It shows as **Not managed** in the
-dashboard.
+dashboard, and its earlier results leave the dashboard's counts, **Last
+change**, and **Pending updates**. The **History** page keeps them.
 
 ```yaml
 labels:
